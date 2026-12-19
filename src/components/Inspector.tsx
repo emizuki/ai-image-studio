@@ -54,7 +54,7 @@ export default function Inspector(props: InspectorProps) {
         {mode === 'edit' && <div className="reference-area"><div className="section-title-row"><span className="studio-label">Reference images</span><button type="button" className="text-button" onClick={() => referenceInput.current?.click()}><ImagePlus size={14} /> Add</button></div><input ref={referenceInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={event => { const files = Array.from(event.currentTarget.files || []); if (files.length) props.onReferences([...references, ...files]); event.currentTarget.value = '' }} />
           {!hasImage && <p className="helper-text">Open a source image on the canvas to begin editing.</p>}
           {references.map((file, index) => <div className="reference-row" key={`${file.name}-${index}`}><span title={file.name}>{file.name}</span><button type="button" className="studio-icon-button" aria-label={`Remove reference ${file.name}`} onClick={() => props.onReferences(references.filter((_, i) => i !== index))}><X size={13} /></button></div>)}
-          <p className="helper-text">Use the mask brush to select an area, or markup to guide an edit. Do not combine them. Masked edits keep the source dimensions; JPEG and WebP compression may slightly change unselected pixels.</p>
+          <p className="helper-text">Use the mask brush to select an area, or markup to guide an edit. Do not combine them. Providers may also change pixels outside the mask, especially near its edges.</p>
         </div>}
       </section>
       <section className="inspector-section"><div className="section-title-row"><h2 className="section-heading">Output</h2><span className="subtle-label">SET THE FRAME</span></div>

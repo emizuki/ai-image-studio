@@ -6,12 +6,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { clearHistory } from './storage/history'
 
-const editorState = vi.hoisted(() => ({ dirty: false, undo: vi.fn() }))
+const editorState = vi.hoisted(() => ({
+  dirty: false, undo: vi.fn(), source: null as Blob | null,
+  mask: null as Blob | null, selection: null as ImageData | null,
+}))
 
 vi.mock('./editor/CanvasEditor', () => ({
   default: forwardRef(function TestCanvas({ image }: { image: Blob | null }, ref) {
     useImperativeHandle(ref, () => ({
-      exportLayers: async () => image ? { source: image } : null,
+      exportLayers: async () => image ? {
+        source: editorState.source ?? image,
+        ...(editorState.mask ? { mask: editorState.mask, selection: editorState.selection } : {}),
+      } : null,
       hasEdits: () => editorState.dirty,
       undo: editorState.undo, clear: () => {}, fit: () => {},
     }))
@@ -31,6 +37,9 @@ beforeEach(async () => {
   vi.stubGlobal('Blob', nativeBlob.constructor)
   editorState.dirty = false
   editorState.undo.mockReset()
+  editorState.source = null
+  editorState.mask = null
+  editorState.selection = null
   localStorage.clear()
   await clearHistory()
 })
@@ -76,6 +85,36 @@ describe('image studio workflow', () => {
     render(<App />)
     await user.click(screen.getByRole('button', { name: /api keys/i }))
     expect(screen.getByLabelText(/openai api key/i)).toHaveValue('test-openai-key')
+  })
+
+  it.each(['openai', 'gemini'] as const)('keeps the %s masked result exactly as the provider returned it', async provider => {
+    const user = userEvent.setup()
+    const generated = imageResponse.data[0].b64_json
+    const payload = provider === 'openai'
+      ? { data: [{ b64_json: generated }] }
+      : { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: generated } }] } }] }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 })))
+
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAgAAAAIAAQAAAADcA+lXAAAAN0lEQVR4nO3BAQEAAAABINNNN0SVBgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2gCFTwCBjMqouQAAAABJRU5ErkJggg=='
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0))
+    editorState.source = new Blob([bytes], { type: 'image/png' })
+    editorState.mask = new Blob([bytes], { type: 'image/png' })
+    editorState.selection = { width: 512, height: 512, data: new Uint8ClampedArray(512 * 512 * 4), colorSpace: 'srgb' } as ImageData
+
+    const view = render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(new RegExp(`${provider === 'openai' ? 'openai' : 'gemini'} api key`, 'i')), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    if (provider === 'gemini') await user.selectOptions(screen.getByLabelText(/^provider$/i), 'gemini')
+    await user.upload(view.container.querySelector('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!, new File([bytes], 'source.png', { type: 'image/png' }))
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Check the masked result')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await screen.findByRole('button', { name: 'Open history image: Check the masked result' })
+
+    vi.mocked(URL.createObjectURL).mockClear()
+    await user.click(await screen.findByRole('button', { name: /compare before and after/i }))
+    const displayed = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0] as Blob
+    expect(new Uint8Array(await displayed.arrayBuffer())).toEqual(Uint8Array.from(atob(generated), char => char.charCodeAt(0)))
   })
 
   it('compares an edit and reverts to the exact source without deleting the result', async () => {

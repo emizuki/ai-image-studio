@@ -239,7 +239,6 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         source: rasterize ? await encode(sourceCanvas()) : current.source,
       }
       if (paintedMask) {
-        result.selection = maskData
         const output = layer(width, height)
         const ctx = context(output)
         const converted = ctx.createImageData(width, height)
