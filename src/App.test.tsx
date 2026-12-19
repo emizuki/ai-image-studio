@@ -15,7 +15,7 @@ vi.mock('./editor/CanvasEditor', () => ({
       hasEdits: () => editorState.dirty,
       undo: editorState.undo, clear: () => {}, fit: () => {},
     }))
-    return <div>{image ? 'Image ready on canvas' : 'Empty canvas'}</div>
+    return <div>{image ? <><span>Image ready on canvas</span><span data-testid="canvas-image-size">{image.size}</span></> : 'Empty canvas'}</div>
   }),
 }))
 
@@ -60,6 +60,7 @@ describe('image studio workflow', () => {
 
     expect(await screen.findByText('Image ready on canvas')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Open history image: A red teapot on a wooden table' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
     expect(await screen.findByRole('status')).toHaveTextContent('estimated request cost $0.0007 USD')
     editorState.dirty = true
     vi.spyOn(window, 'confirm').mockReturnValue(false)
@@ -75,6 +76,88 @@ describe('image studio workflow', () => {
     render(<App />)
     await user.click(screen.getByRole('button', { name: /api keys/i }))
     expect(screen.getByLabelText(/openai api key/i)).toHaveValue('test-openai-key')
+  })
+
+  it('compares an edit and reverts to the exact source without deleting the result', async () => {
+    const user = userEvent.setup()
+    const output = { data: [{ b64_json: btoa('edited-image') }] }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(output), { status: 200 })))
+    const view = render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(/openai api key/i), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    const source = new File(['original'], 'source.png', { type: 'image/png' })
+    await user.upload(view.container.querySelector('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!, source)
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Change the lamp')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    const compare = await screen.findByRole('button', { name: /compare before and after/i })
+    expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('12')
+    await user.click(compare)
+    expect(screen.getByRole('img', { name: 'Before edit' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'After edit' })).toBeInTheDocument()
+    editorState.dirty = true
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await user.click(screen.getByRole('button', { name: /revert edit/i }))
+    expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('12')
+    await user.click(screen.getByRole('button', { name: /revert edit/i }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('canvas-image-size')).toHaveTextContent(String(source.size))
+    expect(screen.getByRole('button', { name: 'Open history image: Change the lamp' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
+  })
+
+  it('reverts only the most recent successful edit and keeps it available after a failed request', async () => {
+    const user = userEvent.setup()
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: btoa('first-result') }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: btoa('second-result-longer') }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'Request failed' } }), { status: 400 }))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(/openai api key/i), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    const source = new File(['source'], 'source.png', { type: 'image/png' })
+    await user.upload(view.container.querySelector('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!, source)
+    await user.type(screen.getByLabelText(/^prompt$/i), 'First edit')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await screen.findByRole('button', { name: 'Open history image: First edit' })
+    await waitFor(() => expect(screen.getByRole('button', { name: /apply edit/i })).toBeEnabled())
+    await user.clear(screen.getByLabelText(/^prompt$/i))
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Second edit')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await screen.findByRole('button', { name: 'Open history image: Second edit' })
+    await waitFor(() => expect(screen.getByRole('button', { name: /apply edit/i })).toBeEnabled())
+    expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('20')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request failed')
+    await user.click(screen.getByRole('button', { name: /revert edit/i }))
+    expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('12')
+    expect(screen.getByRole('button', { name: 'Open history image: First edit' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Open history image: Second edit' })).toBeInTheDocument()
+  })
+
+  it('keeps comparison for sibling results but clears it after opening an unrelated image', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      data: [{ b64_json: btoa('first') }, { b64_json: btoa('second') }],
+    }), { status: 200 })))
+    const view = render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(/openai api key/i), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    const input = view.container.querySelector<HTMLInputElement>('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!
+    await user.upload(input, new File(['original'], 'source.png', { type: 'image/png' }))
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Two edits')
+    await user.clear(screen.getByLabelText(/^images$/i))
+    await user.type(screen.getByLabelText(/^images$/i), '2')
+    await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    const results = await screen.findAllByRole('button', { name: 'Open history image: Two edits' })
+    expect(results).toHaveLength(2)
+    await user.click(results[1])
+    expect(screen.getByRole('button', { name: /compare before and after/i })).toBeEnabled()
+    await user.upload(input, new File(['unrelated'], 'other.png', { type: 'image/png' }))
+    expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
   })
 
   it('generates with the selected Gemini provider using its own key', async () => {

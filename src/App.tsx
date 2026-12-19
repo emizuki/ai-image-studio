@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, KeyRound, Maximize2, Plus, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
+import { Columns2, Download, KeyRound, Maximize2, Plus, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import WorkspaceShell from './components/WorkspaceShell'
 import Inspector from './components/Inspector'
 import HistoryPanel from './components/HistoryPanel'
+import CompareView from './components/CompareView'
 import KeyDialog from './components/KeyDialog'
 import ToolRail from './components/ToolRail'
 import CanvasEditor from './editor/CanvasEditor'
@@ -50,6 +51,8 @@ export default function App() {
   const [keys, setKeys] = useState(readKeys)
   const [keyDialog, setKeyDialog] = useState(false)
   const [image, setImage] = useState<Blob | null>(null)
+  const [lastEdit, setLastEdit] = useState<{ before: Blob; beforeId: string | null; resultIds: string[] } | null>(null)
+  const [comparing, setComparing] = useState(false)
   const [partial, setPartial] = useState<Blob | null>(null)
   const [references, setReferences] = useState<File[]>([])
   const [history, setHistory] = useState<HistoryItem[]>([])
@@ -101,6 +104,8 @@ export default function App() {
     }
     if (editor.current?.hasEdits() && !window.confirm('Open another image and discard the current brush strokes?')) return
     setImage(file)
+    setLastEdit(null)
+    setComparing(false)
     setImageInfo(null)
     setMode('edit')
     setOptions(previous => normalizeOptions(previous, provider, model, 'edit'))
@@ -112,6 +117,7 @@ export default function App() {
   }, [provider, model])
 
   const chooseTool = useCallback((next: EditorTool) => {
+    setComparing(false)
     setTool(next)
     if (next !== 'hand' && mode === 'generate') {
       setMode('edit')
@@ -146,7 +152,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target
       if (busy || keyDialog || (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))) return
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && image) { event.preventDefault(); editor.current?.undo(); return }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && image) { event.preventDefault(); setComparing(false); editor.current?.undo(); return }
       if (!image || event.metaKey || event.ctrlKey || event.altKey) return
       const next = ({ h: 'hand', b: 'mask', m: 'markup', e: 'eraser' } as const)[event.key.toLowerCase() as 'h' | 'b' | 'm' | 'e']
       if (next) chooseTool(next)
@@ -181,6 +187,8 @@ export default function App() {
     const availableModels = item.provider === 'openai' ? OPENAI_MODELS : GEMINI_MODELS
     const nextModel = availableModels.includes(item.model) ? item.model : item.provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
     setImage(item.image)
+    setLastEdit(previous => previous?.resultIds.includes(item.id) ? previous : null)
+    setComparing(false)
     setImageInfo(null)
     setSelectedId(item.id)
     setProvider(item.provider)
@@ -210,6 +218,7 @@ export default function App() {
     if (mode === 'generate' && editor.current?.hasEdits() && !window.confirm('Generate a new image and discard the current brush strokes?')) return
     if (mode === 'edit' && !image) { setError('Open an image to edit.'); return }
     if (mode === 'edit' && references.length > (provider === 'openai' ? 15 : 13)) { setError('Remove extra reference images before continuing.'); return }
+    setComparing(false)
     const controller = new AbortController()
     requestController.current = controller
     setBusy(true)
@@ -243,13 +252,21 @@ export default function App() {
       const saved = await Promise.allSettled(entries.map(entry => saveHistory(entry)))
       const savedItems: HistoryItem[] = []
       const temporaryItems: HistoryItem[] = []
+      const resultIds: string[] = []
       saved.forEach((outcome, index) => {
-        if (outcome.status === 'fulfilled') savedItems.push(outcome.value)
-        else temporaryItems.push({ ...entries[index], id: crypto.randomUUID(), createdAt: Date.now() })
+        if (outcome.status === 'fulfilled') {
+          savedItems.push(outcome.value)
+          resultIds.push(outcome.value.id)
+        } else {
+          const temporary = { ...entries[index], id: crypto.randomUUID(), createdAt: Date.now() }
+          temporaryItems.push(temporary)
+          resultIds.push(temporary.id)
+        }
       })
       if (savedItems.length) setHistory(previous => [...savedItems, ...previous])
       if (temporaryItems.length) setUnsaved(previous => [...temporaryItems, ...previous])
-      setSelectedId(saved[0].status === 'fulfilled' ? saved[0].value.id : temporaryItems[0].id)
+      setSelectedId(resultIds[0])
+      setLastEdit(mode === 'edit' && image ? { before: image, beforeId: selectedId, resultIds } : null)
       try { await refreshHistory() } catch { /* Saved entries remain selectable in this session. */ }
       if (temporaryItems.length) setError(`${temporaryItems.length} image${temporaryItems.length === 1 ? ' was' : 's were'} not saved. Select each NOT SAVED image and export it before closing this tab.`)
       else setNotice(cost === null ? 'Image ready and saved locally.' : `Image ready · estimated request cost $${cost.toFixed(4)} USD.`)
@@ -290,9 +307,26 @@ export default function App() {
     catch (cause) { setError(cleanError(cause)) }
   }
 
+  function revertLastEdit() {
+    if (!lastEdit || busy) return
+    if (editor.current?.hasEdits() && !window.confirm('Revert the edit and discard the current brush strokes?')) return
+    const sourceAvailable = lastEdit.beforeId !== null &&
+      (history.some(item => item.id === lastEdit.beforeId) || unsaved.some(item => item.id === lastEdit.beforeId))
+    const resultAvailable = lastEdit.resultIds.some(id =>
+      history.some(item => item.id === id) || unsaved.some(item => item.id === id))
+    setImage(lastEdit.before)
+    setImageInfo(null)
+    setSelectedId(sourceAvailable ? lastEdit.beforeId : null)
+    setLastEdit(null)
+    setComparing(false)
+    setZoom(1)
+    setError('')
+    setNotice(resultAvailable ? 'Reverted to the source image. The edited result remains in history.' : 'Reverted to the source image.')
+  }
+
   function newProject() {
     if (editor.current?.hasEdits() && !window.confirm('Start a new canvas? Unsaved brush strokes will be discarded.')) return
-    setImage(null); setSelectedId(null); setPrompt(''); setReferences([]); setMode('generate')
+    setImage(null); setLastEdit(null); setComparing(false); setSelectedId(null); setPrompt(''); setReferences([]); setMode('generate')
     setOptions(previous => normalizeOptions(previous, provider, model, 'generate'))
     setTool('hand'); setZoom(1); setImageInfo(null); setError(''); setNotice('')
   }
@@ -303,12 +337,21 @@ export default function App() {
     <input ref={fileInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; if (file) openImage(file); event.currentTarget.value = '' }} />
     <WorkspaceShell
       actions={<><span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span><button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button><button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button><button type="button" className="studio-button header-button" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button></>}
-      tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => editor.current?.undo()} onClear={() => editor.current?.clear()} />}
+      tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
         <div className="canvas-topline"><span>WORKSPACE <span className="topline-slash">/</span> {image ? 'UNTITLED IMAGE' : 'NEW CANVAS'}</span><span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : 'READY TO CREATE'}</span></div>
         {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><Sparkles size={26} strokeWidth={1.4} /></div><span className="eyebrow">YOUR CANVAS AWAITS</span><h2>It starts with an idea.</h2><p>Describe what you imagine, or bring in an image and make it your own.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image <span>↗</span></button><span className="empty-hint">DROP AN IMAGE HERE · OR PASTE FROM CLIPBOARD</span></div>}
+        {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
         {partial && <PartialPreview image={partial} />}
-        <div className="canvas-toolbar floating-toolbar">{image && <><button className="studio-icon-button" type="button" aria-label="Zoom out" onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button><span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span><button className="studio-icon-button" type="button" aria-label="Zoom in" onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button><button className="studio-icon-button" type="button" aria-label="Fit image" onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>{tool !== 'hand' && <label className="brush-control">Brush <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}</>}</div>
+        <div className="canvas-toolbar floating-toolbar">{image && <>
+          <button className="studio-icon-button" type="button" aria-label="Zoom out" disabled={comparing} onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button>
+          <span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span>
+          <button className="studio-icon-button" type="button" aria-label="Zoom in" disabled={comparing} onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button>
+          <button className="studio-icon-button" type="button" aria-label="Fit image" disabled={comparing} onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>
+          {tool !== 'hand' && !comparing && <label className="brush-control">Brush <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
+          {lastEdit && <><button className="studio-button compare-action" type="button" aria-label="Compare before and after" aria-pressed={comparing} disabled={busy} onClick={() => setComparing(value => !value)}><Columns2 size={15} /> Compare</button>
+          <button className="studio-button compare-action" type="button" aria-label="Revert edit" disabled={busy} onClick={revertLastEdit}><RotateCcw size={15} /> Revert</button></>}
+        </>}</div>
       </div>}
       inspector={<><Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} /><HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} /></>}
       status={<><span className="status-dot" /> <span>{online ? 'Online' : 'Offline · local history available'}</span><span className="status-separator" /> <span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span><span className="status-spacer" /><span>LOCAL HISTORY · DIRECT API</span></>}

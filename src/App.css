@@ -7,6 +7,15 @@
 .canvas-topline { position: absolute; z-index: 2; inset: 19px 24px auto; display: flex; justify-content: space-between; pointer-events: none; color: #98938b; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
 .topline-slash { padding: 0 5px; color: #74685a; }
 .editor-frame { flex: 1; min-width: 0; min-height: 0; }
+.compare-view { position: absolute; z-index: 2; inset: 0; overflow: hidden; background: #202124; }
+.compare-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.compare-label { position: absolute; top: 20px; z-index: 1; padding: 5px 8px; border-radius: 4px; background: #171717cc; color: #f2eee8; font-size: 10px; font-weight: 700; letter-spacing: .1em; pointer-events: none; }
+.compare-label-before { left: 24px; }
+.compare-label-after { right: 24px; }
+.compare-divider { position: absolute; top: 0; bottom: 0; z-index: 1; width: 2px; background: #f2eee8; transform: translateX(-50%); pointer-events: none; }
+.compare-divider span { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #eeeae5; border-radius: 50%; background: #282724; color: #fff; font-size: 19px; line-height: 1; transform: translate(-50%, -50%); box-shadow: 0 2px 12px #0008; }
+.compare-range { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.compare-view:focus-within .compare-divider span { outline: 2px solid #e8b883; outline-offset: 3px; }
 .empty-state { flex: 1; min-height: 350px; padding: 70px 24px; }
 .empty-state h2 { margin-top: 2px; font-family: Georgia, 'Times New Roman', serif; font-size: clamp(28px, 3vw, 42px); font-weight: 400; letter-spacing: -.04em; }
 .empty-state p { margin-top: 2px; color: #aaa59d; font-size: 13px; line-height: 1.7; }
@@ -18,6 +27,7 @@
 .floating-toolbar { position: absolute; z-index: 3; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); }
 .floating-toolbar:not(:empty) { padding: 3px 5px; border: 1px solid #54514b; border-radius: 8px; background: #262624ed; box-shadow: 0 8px 22px #0005; }
 .floating-toolbar .studio-icon-button { width: 32px; min-width: 32px; height: 30px; min-height: 30px; }
+.floating-toolbar .compare-action { min-height: 30px; padding: 5px 9px; }
 .zoom-readout { min-width: 43px; color: #d8d2c8; font-size: 11px; text-align: center; }
 .brush-control { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-left: 1px solid #4a4943; color: #c7c1b7; font-size: 10px; white-space: nowrap; }
 .brush-control input { width: 75px; }
