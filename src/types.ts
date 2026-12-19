@@ -69,6 +69,8 @@ export type NewHistoryItem = Omit<HistoryItem, 'id' | 'createdAt'>
 export interface EditorLayers {
   source: Blob
   mask?: Blob
+  /** Original brush coverage, retained to preserve pixels outside a masked edit. */
+  selection?: ImageData
   markup?: Blob
   markedImage?: Blob
 }

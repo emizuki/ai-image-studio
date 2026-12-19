@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { EditorHandle, EditorProps, Provider } from '../types'
+import type { EditorHandle, EditorLayers, EditorProps, Provider } from '../types'
 import { convertMask, EditHistory, fitTransform, imagePoint, scalePan, validateGeminiMaskSource } from './masks'
 import type { Stroke } from './masks'
 
@@ -233,11 +233,13 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
           validateGeminiMaskSource(width, height, pixels.data)
         }
       }
-      const rasterize = sourceType === 'image/gif' || sourceType === 'image/svg+xml'
-      const result: { source: Blob; mask?: Blob; markup?: Blob; markedImage?: Blob } = {
+      const rasterize = sourceType === 'image/gif' || sourceType === 'image/svg+xml' ||
+        (provider === 'openai' && paintedMask && sourceType !== 'image/png')
+      const result: EditorLayers = {
         source: rasterize ? await encode(sourceCanvas()) : current.source,
       }
       if (paintedMask) {
+        result.selection = maskData
         const output = layer(width, height)
         const ctx = context(output)
         const converted = ctx.createImageData(width, height)

@@ -8,6 +8,7 @@ import CompareView from './components/CompareView'
 import KeyDialog from './components/KeyDialog'
 import ToolRail from './components/ToolRail'
 import CanvasEditor from './editor/CanvasEditor'
+import { compositeMaskedImages } from './editor/composite'
 import { readKeys, writeKeys } from './keys'
 import { DEFAULT_OPTIONS, normalizeOptions } from './options'
 import { DEFAULT_GEMINI_MODEL, GEMINI_MODELS, generateGemini } from './providers/gemini'
@@ -225,6 +226,7 @@ export default function App() {
     try {
       const layers = mode === 'edit' ? await editor.current?.exportLayers(provider) : null
       if (mode === 'edit' && !layers) throw new Error('The source image is still loading. Try again when it is ready.')
+      if (layers?.selection && options.stream) setNotice('Live previews are unavailable for masked edits.')
       const request: ImageRequest = {
         apiKey: keys[provider], model, prompt: prompt.trim(), mode, options: { ...options },
         images: layers ? [layers.source, ...references] : [],
@@ -232,19 +234,23 @@ export default function App() {
         ...(layers?.markup ? { markup: layers.markup } : {}),
         ...(layers?.markedImage ? { markedImage: layers.markedImage } : {}),
         signal: controller.signal,
-        onPartial: setPartial,
+        onPartial: layers?.selection ? undefined : setPartial,
       }
       const result = await (provider === 'openai' ? generateOpenAI(request) : generateGemini(request))
       controller.signal.throwIfAborted()
       if (!result.images.length) throw new Error('The provider returned no image.')
-      setImage(result.images[0].blob)
+      const composited = layers?.selection
+        ? await compositeMaskedImages(layers.source, layers.selection, result.images, options.compression, controller.signal)
+        : null
+      const images = composited?.images ?? result.images
+      setImage(images[0].blob)
       setImageInfo(null)
       setSelectedId(null)
       setZoom(1)
       const usage = result.usage
       const svgUsage = usage && typeof usage === 'object' && 'svg_usage' in usage ? usage.svg_usage : undefined
       const cost = provider === 'openai' ? estimateOpenAICost(usage, model, svgUsage, options.outputFormat === 'svg' ? options.svgModel : undefined) : null
-      const entries = result.images.map((output, index) => ({
+      const entries = images.map((output, index) => ({
         provider, model, mode, prompt: request.prompt, image: output.blob, options: request.options,
         ...(usage !== undefined && index === 0 ? { usage } : {}),
         ...(cost !== null && index === 0 ? { estimatedCostUsd: cost } : {}),
@@ -269,7 +275,13 @@ export default function App() {
       setLastEdit(mode === 'edit' && image ? { before: image, beforeId: selectedId, resultIds } : null)
       try { await refreshHistory() } catch { /* Saved entries remain selectable in this session. */ }
       if (temporaryItems.length) setError(`${temporaryItems.length} image${temporaryItems.length === 1 ? ' was' : 's were'} not saved. Select each NOT SAVED image and export it before closing this tab.`)
-      else setNotice(cost === null ? 'Image ready and saved locally.' : `Image ready · estimated request cost $${cost.toFixed(4)} USD.`)
+      const messages = [
+        temporaryItems.length ? '' : cost === null ? 'Image ready and saved locally.' : `Image ready · estimated request cost $${cost.toFixed(4)} USD.`,
+        layers?.selection ? 'Masked edit kept the source dimensions and preserved the unselected area.' : '',
+        composited?.aspectChanged ? 'The provider returned a different aspect ratio; the selected area was resized and may be distorted.' : '',
+        layers?.selection && images.some(output => ['image/jpeg', 'image/webp'].includes(output.blob.type)) ? 'JPEG or WebP compression may slightly change pixels outside the mask.' : '',
+      ]
+      setNotice(messages.filter(Boolean).join(' '))
     } catch (cause) {
       if (controller.signal.aborted) setNotice('Request canceled. Your provider may still charge for work already started.')
       else setError(cleanError(cause))
