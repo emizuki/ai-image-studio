@@ -2,16 +2,9 @@ import type { ImageMode, OutputFormat } from '../types'
 
 export const OPENAI_MODELS: readonly string[] = [
   'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst',
-  'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2',
 ]
 export const DEFAULT_OPENAI_MODEL = 'gpt-image-2.6-flare'
 
-export function supportsExtendedQuality(model: string): boolean {
-  return OPENAI_MODELS.includes(model) && model !== 'gpt-image-2'
-}
-export function supportsComplexity(model: string): boolean {
-  return model === 'gpt-image-2.6-flare' || model === 'gpt-image-2.6-sunburst'
-}
 function validateDimensions(width: number, height: number): string | null {
   if (width <= 0 || height <= 0) return 'Width and height must be positive numbers.'
   if (width % 16 !== 0 || height % 16 !== 0) return 'Both edges must be multiples of 16.'
@@ -53,10 +46,7 @@ export function validateOpenAISize(size: string, format: OutputFormat, frameCoun
 
 export function getOpenAIFormats(model: string, mode: ImageMode): OutputFormat[] {
   if (!OPENAI_MODELS.includes(model)) return []
-  const formats: OutputFormat[] = ['png', 'jpeg', 'webp']
-  if (supportsComplexity(model)) {
-    formats.push('gif')
-    if (mode === 'generate') formats.push('svg')
-  }
+  const formats: OutputFormat[] = ['png', 'jpeg', 'webp', 'gif']
+  if (mode === 'generate') formats.push('svg')
   return formats
 }

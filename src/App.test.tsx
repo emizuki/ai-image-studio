@@ -4,7 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { clearHistory } from './storage/history'
+import { DEFAULT_OPTIONS } from './options'
+import { clearHistory, listHistory, saveHistory } from './storage/history'
 
 const editorState = vi.hoisted(() => ({
   dirty: false, undo: vi.fn(), source: null as Blob | null,
@@ -51,6 +52,38 @@ describe('image studio workflow', () => {
     Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'] } })
     window.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('offers only the requested image models and their supported quality settings', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const values = (label: RegExp) => Array.from((screen.getByLabelText(label) as HTMLSelectElement).options, option => option.value)
+    expect(values(/^model$/i)).toEqual(['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'])
+    expect(values(/^quality$/i)).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+    await user.selectOptions(screen.getByLabelText(/^quality$/i), 'max')
+    await user.selectOptions(screen.getByLabelText(/^model$/i), 'gpt-image-2.6-sunburst')
+    expect(screen.getByLabelText(/^quality$/i)).toHaveValue('max')
+    await user.selectOptions(screen.getByLabelText(/^provider$/i), 'gemini')
+    expect(values(/^model$/i)).toEqual(['gemini-nano-banana-3'])
+    expect(values(/^resolution$/i)).toEqual(['1K', '2K', '4K', '8K'])
+    expect(screen.queryByLabelText(/^quality$/i)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['openai', 'gpt-image-2.5-flare', 'gpt-image-2.6-flare'],
+    ['gemini', 'gemini-2.5-flash-image', 'gemini-nano-banana-3'],
+  ] as const)('preserves %s history from a retired model and selects the current default', async (provider, oldModel, currentModel) => {
+    const user = userEvent.setup()
+    const saved = await saveHistory({
+      provider, model: oldModel, mode: 'generate', prompt: 'Older creation',
+      image: new Blob(['old-image'], { type: 'image/png' }), options: { ...DEFAULT_OPTIONS },
+    })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Open history image: Older creation' }))
+    expect(screen.getByLabelText(/^model$/i)).toHaveValue(currentModel)
+    expect(screen.getByRole('status')).toHaveTextContent('Original model is unavailable; the provider default is selected.')
+    expect(screen.getByText('Image ready on canvas')).toBeInTheDocument()
+    expect((await listHistory()).find(item => item.id === saved.id)?.model).toBe(oldModel)
   })
 
   it('remembers a user-supplied key and generates an image into local history', async () => {

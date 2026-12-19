@@ -126,26 +126,40 @@ describe('generateGemini', () => {
     const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock)
     const edit = { mode: 'edit' as const, images: [image('base')] }
     await expect(generateGemini(request({ ...edit, mask: image('mask'), markup: image('overlay'), markedImage: image('marked') }))).rejects.toThrow(/mask.*markup/i)
-    await expect(generateGemini(request({ ...edit, model: 'gemini-3.1-flash-image', mask: image('mask') }))).rejects.toThrow(/mask.*nano.banana.3/i)
     await expect(generateGemini(request({ ...edit, markup: image('overlay') }))).rejects.toThrow(/marked image/i)
     await expect(generateGemini(request({ ...edit, mask: image('mask', 'image/jpeg') }))).rejects.toThrow(/png/i)
     await expect(generateGemini(request({ mode: 'edit' }))).rejects.toThrow(/source image/i)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('rejects unsupported model size and ratio options', async () => {
-    const base = request({ model: 'gemini-2.5-flash-image' })
-    await expect(generateGemini(base)).rejects.toThrow(/image size/i)
-    await expect(generateGemini({ ...base, options: { ...base.options, imageSize: '1K', aspectRatio: '1:8' } })).rejects.toThrow(/aspect ratio/i)
-    await expect(generateGemini({ ...base, options: { ...base.options, imageSize: '1K', count: 2 } })).rejects.toThrow(/count/i)
-    await expect(generateGemini({ ...base, model: 'gemini-3.1-flash-lite-image' })).rejects.toThrow(/image size/i)
+  it.each([
+    'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image',
+    'gemini-3-pro-image', 'gemini-2.5-flash-image',
+  ])('rejects removed model %s', async (model) => {
+    const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock)
+    await expect(generateGemini(request({ model }))).rejects.toThrow(/unsupported.*model/i)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('omits unsupported imageSize for the legacy model at its native 1K', async () => {
+  it('rejects unsupported size, ratio and count options', async () => {
+    const base = request()
+    await expect(generateGemini({ ...base, options: { ...base.options, imageSize: '16K' as ImageRequest['options']['imageSize'] } })).rejects.toThrow(/image size/i)
+    await expect(generateGemini({ ...base, options: { ...base.options, aspectRatio: '7:9' } })).rejects.toThrow(/aspect ratio/i)
+    await expect(generateGemini({ ...base, options: { ...base.options, count: 2 } })).rejects.toThrow(/count/i)
+  })
+
+  it.each(['1:4', '4:1', '1:8', '8:1'])('sends wide aspect ratio %s', async (aspectRatio) => {
     const fetchMock = vi.fn().mockResolvedValue(success()); vi.stubGlobal('fetch', fetchMock)
-    const base = request({ model: 'gemini-2.5-flash-image' })
-    await generateGemini({ ...base, options: { ...base.options, imageSize: '1K' } })
-    expect(bodyOf(fetchMock).generationConfig.imageConfig).toEqual({ aspectRatio: '16:9' })
+    const base = request()
+    await generateGemini({ ...base, options: { ...base.options, aspectRatio } })
+    expect(bodyOf(fetchMock).generationConfig.imageConfig).toEqual({ aspectRatio, imageSize: '2K' })
+  })
+
+  it.each(['1K', '2K', '4K', '8K'] as const)('sends image size %s', async (imageSize) => {
+    const fetchMock = vi.fn().mockResolvedValue(success()); vi.stubGlobal('fetch', fetchMock)
+    const base = request()
+    await generateGemini({ ...base, options: { ...base.options, imageSize, aspectRatio: 'auto' } })
+    expect(bodyOf(fetchMock).generationConfig.imageConfig).toEqual({ imageSize })
   })
 
   it('returns all non-thought image parts with their actual MIME types', async () => {

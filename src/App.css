@@ -51,7 +51,7 @@
 .segmented .studio-segment { flex: 1; min-height: 30px; border: 0; background: transparent; color: #a39d94; }
 .segmented .studio-segment--active { background: #4a3d32; color: #f7d8b6; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.mode-segment + .field-grid { grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); margin-top: 16px; }
+.mode-segment + .field-grid { grid-template-columns: minmax(0, .65fr) minmax(0, 1.35fr); margin-top: 16px; }
 .field-gap, .key-label { margin-top: 14px; }
 .studio-input, .studio-select, .studio-textarea { width: 100%; }
 .prompt-section .studio-textarea { min-height: 112px; line-height: 1.55; }

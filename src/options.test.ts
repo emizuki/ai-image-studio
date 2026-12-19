@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_OPTIONS, normalizeOptions } from './options'
 
 describe('provider option transitions', () => {
-  it('removes incompatible GPT options when selecting a model or edit mode', () => {
-    const value = normalizeOptions({ ...DEFAULT_OPTIONS, quality: 'max', outputFormat: 'svg', stream: true, count: 2, complexity: 'low' }, 'openai', 'gpt-image-2', 'edit')
-    expect(value.quality).toBe('auto')
+  it('keeps supported GPT quality and complexity while removing incompatible edit options', () => {
+    const value = normalizeOptions({ ...DEFAULT_OPTIONS, quality: 'max', outputFormat: 'svg', stream: true, count: 2, complexity: 'low' }, 'openai', 'gpt-image-2.6-flare', 'edit')
+    expect(value.quality).toBe('max')
     expect(value.outputFormat).toBe('png')
-    expect(value.complexity).toBe('high')
+    expect(value.complexity).toBe('low')
     expect(value.stream).toBe(false)
   })
 
@@ -31,10 +31,10 @@ describe('provider option transitions', () => {
     expect(DEFAULT_OPTIONS.aspectRatio).toBe('auto')
   })
 
-  it('limits Gemini to a single image and only sizes supported by the selected model', () => {
-    const value = normalizeOptions({ ...DEFAULT_OPTIONS, count: 4, stream: true, imageSize: '8K' }, 'gemini', 'gemini-2.5-flash-image', 'generate')
+  it('limits Gemini to a single image while preserving Nano Banana 3 resolution', () => {
+    const value = normalizeOptions({ ...DEFAULT_OPTIONS, count: 4, stream: true, imageSize: '8K' }, 'gemini', 'gemini-nano-banana-3', 'generate')
     expect(value.count).toBe(1)
     expect(value.stream).toBe(false)
-    expect(value.imageSize).toBe('1K')
+    expect(value.imageSize).toBe('8K')
   })
 })

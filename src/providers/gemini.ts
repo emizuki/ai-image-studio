@@ -1,17 +1,12 @@
-import type { ImageRequest, ImageResponse } from '../types'
+import type { ImageOptions, ImageRequest, ImageResponse } from '../types'
 
-export const GEMINI_MODELS: readonly string[] = [
-  'gemini-nano-banana-3',
-  'gemini-nano-banana-2.1',
-  'gemini-3.1-flash-image',
-  'gemini-3.1-flash-lite-image',
-  'gemini-3-pro-image',
-  'gemini-2.5-flash-image',
-]
+export const GEMINI_MODELS: readonly string[] = ['gemini-nano-banana-3']
 export const DEFAULT_GEMINI_MODEL = 'gemini-nano-banana-3'
-
-const standardRatios: Record<string, true> = { '1:1': true, '2:3': true, '3:2': true, '3:4': true, '4:3': true, '4:5': true, '5:4': true, '9:16': true, '16:9': true, '21:9': true }
-const wideRatios: Record<string, true> = { '1:4': true, '4:1': true, '1:8': true, '8:1': true }
+export const GEMINI_RATIOS: readonly string[] = [
+  'auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
+  '1:4', '4:1', '1:8', '8:1',
+]
+export const GEMINI_IMAGE_SIZES: readonly ImageOptions['imageSize'][] = ['1K', '2K', '4K', '8K']
 
 type ImagePart = {
   inlineData: { mimeType: string; data: string }
@@ -46,20 +41,16 @@ export async function generateGemini(request: ImageRequest): Promise<ImageRespon
     throw new Error('Edit layers require a source image in edit mode')
   }
   if (mask && (markup || markedImage)) throw new Error('Mask and markup cannot be used together')
-  if (mask && model !== DEFAULT_GEMINI_MODEL) throw new Error('Hard mask editing requires Gemini Nano Banana 3')
   if (mask && mask.type !== 'image/png') throw new Error('The hard mask must be a PNG image')
   if (markup && !markedImage) throw new Error('Markup requires a composited marked image')
   if (images.some((blob) => !blob.type.startsWith('image/')) || (markedImage && !markedImage.type.startsWith('image/'))) {
     throw new Error('Source and reference files must have an image MIME type')
   }
-  const supportsWide = ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image'].includes(model)
   const ratio = options.aspectRatio
-  if (ratio && ratio !== 'auto' && !Object.prototype.hasOwnProperty.call(standardRatios, ratio) && !(supportsWide && Object.prototype.hasOwnProperty.call(wideRatios, ratio))) {
+  if (ratio && !GEMINI_RATIOS.includes(ratio)) {
     throw new Error('Unsupported aspect ratio for this Gemini model')
   }
-  if (!['1K', '2K', '4K', '8K'].includes(options.imageSize) ||
-      (options.imageSize === '8K' && model !== DEFAULT_GEMINI_MODEL) ||
-      (['gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image'].includes(model) && options.imageSize !== '1K')) {
+  if (!GEMINI_IMAGE_SIZES.includes(options.imageSize)) {
     throw new Error('Unsupported image size for this Gemini model')
   }
   signal?.throwIfAborted()
@@ -80,7 +71,7 @@ export async function generateGemini(request: ImageRequest): Promise<ImageRespon
   }
   const imageConfig: { aspectRatio?: string; imageSize?: string } = {}
   if (ratio && ratio !== 'auto') imageConfig.aspectRatio = ratio
-  if (model !== 'gemini-2.5-flash-image') imageConfig.imageSize = options.imageSize
+  imageConfig.imageSize = options.imageSize
 
   const inputs: { blob: Blob; part: ImagePart }[] = []
   for (let index = 0; index < images.length; index++) {

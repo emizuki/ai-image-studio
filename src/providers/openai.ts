@@ -1,5 +1,5 @@
 import type { GeneratedImage, ImageRequest, ImageResponse, OutputFormat } from '../types'
-import { getOpenAIFormats, OPENAI_MODELS, supportsComplexity, supportsExtendedQuality, validateOpenAISize } from './openai-options'
+import { getOpenAIFormats, OPENAI_MODELS, validateOpenAISize } from './openai-options'
 
 type JsonObject = Record<string, unknown>
 
@@ -34,8 +34,6 @@ function validate(request: ImageRequest): void {
   if (mode !== 'generate' && mode !== 'edit') throw new Error('Unsupported image mode.')
   if (!request.prompt.trim()) throw new Error('A prompt is required.')
   if (!getOpenAIFormats(model, mode).includes(o.outputFormat)) throw new Error(`${o.outputFormat.toUpperCase()} output is not supported by this model and mode.`)
-  if ((o.quality === 'xhigh' || o.quality === 'max') && !supportsExtendedQuality(model)) throw new Error('This model does not support the requested quality.')
-  if (!supportsComplexity(model) && o.complexity !== 'high') throw new Error('This model does not support complexity settings.')
   if (!Number.isInteger(o.count) || o.count < 1 || o.count > 10) throw new Error('Image count must be between 1 and 10.')
   const sizeError = validateOpenAISize(o.size, o.outputFormat, o.frameCount, o.count)
   if (sizeError) throw new Error(sizeError)
@@ -46,7 +44,6 @@ function validate(request: ImageRequest): void {
   if (o.stream && (!Number.isInteger(o.partialImages) || o.partialImages < 0 || o.partialImages > 3)) throw new Error('Partial image count must be between 0 and 3.')
   if (o.outputFormat === 'gif' && (!Number.isInteger(o.frameCount) || o.frameCount < 2 || o.frameCount > 16 || !Number.isInteger(o.frameDurationMs) || o.frameDurationMs < 20 || o.frameDurationMs > 2000)) throw new Error('GIF requires 2–16 frames with durations between 20 and 2000 ms.')
   if (mask && markup) throw new Error('Use either a mask or markup, not both.')
-  if (markup && model === 'gpt-image-2') throw new Error('Markup is not supported by gpt-image-2.')
   if (mode === 'generate' && (images.length || mask || markup)) throw new Error('Images, masks and markup require edit mode.')
   if (mode === 'edit' && (images.length === 0 || images.length > 16)) throw new Error('Editing requires between 1 and 16 input images.')
   if (mode === 'edit' && images.some(image => !['image/png', 'image/jpeg', 'image/webp'].includes(image.type))) throw new Error('Edit images must be PNG, JPEG or WebP.')
@@ -59,7 +56,7 @@ function requestFields(request: ImageRequest): JsonObject {
   return {
     model: request.model, prompt: request.prompt, n: o.count, size: o.size,
     quality: o.quality, output_format: o.outputFormat, background: o.background, moderation: o.moderation,
-    ...(supportsComplexity(request.model) ? { complexity: o.complexity } : {}),
+    complexity: o.complexity,
     ...(o.outputFormat === 'jpeg' || o.outputFormat === 'webp' ? { output_compression: o.compression } : {}),
     ...(o.outputFormat === 'gif' ? { frame_count: o.frameCount, frame_duration_ms: o.frameDurationMs } : {}),
     ...(o.outputFormat === 'svg' ? { svg: { model: o.svgModel, reasoning: { effort: o.svgReasoningEffort } } } : {}),

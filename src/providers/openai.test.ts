@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ImageRequest } from '../types'
 import { generateOpenAI } from './openai'
-import { getOpenAIFormats, supportsComplexity, supportsExtendedQuality, validateOpenAISize } from './openai-options'
+import { getOpenAIFormats, validateOpenAISize } from './openai-options'
 
 function request(overrides: Partial<ImageRequest> = {}): ImageRequest {
   return {
@@ -60,22 +60,33 @@ describe('OpenAI image provider', () => {
     await expect(generateOpenAI(request({ mode: 'edit', images: [image], mask: image, markup }))).rejects.toThrow(/mask.*markup|markup.*mask/i)
   })
 
-  it('rejects markup on the deprecated GPT Image 2 model', async () => {
+  it('rejects retired and unknown image models before sending requests', async () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
-    const png = new Blob(['image'], { type: 'image/png' })
-    await expect(generateOpenAI(request({ model: 'gpt-image-2', mode: 'edit', images: [png], markup: png }))).rejects.toThrow(/markup.*gpt-image-2|gpt-image-2.*markup/i)
+    for (const model of ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2', 'gpt-image-1.5', 'gpt-image-1', 'gpt-image-1-mini', 'unknown']) {
+      expect(getOpenAIFormats(model, 'generate')).toEqual([])
+      await expect(generateOpenAI(request({ model }))).rejects.toThrow(/unsupported openai model/i)
+    }
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it('enforces model capabilities and incompatible streaming choices', async () => {
-    expect(getOpenAIFormats('gpt-image-2.6-flare', 'generate')).toEqual(['png', 'jpeg', 'webp', 'gif', 'svg'])
-    expect(getOpenAIFormats('gpt-image-2.6-flare', 'edit')).not.toContain('svg')
-    expect(supportsComplexity('gpt-image-2.5-flare')).toBe(false)
-    expect(supportsExtendedQuality('gpt-image-2.5-flare')).toBe(true)
+  it('supports all qualities and complexity levels on both models', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => response({ data: [{ b64_json: 'YQ==' }] }))
+    vi.stubGlobal('fetch', fetcher)
+    for (const model of ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']) {
+      expect(getOpenAIFormats(model, 'generate')).toEqual(['png', 'jpeg', 'webp', 'gif', 'svg'])
+      expect(getOpenAIFormats(model, 'edit')).toEqual(['png', 'jpeg', 'webp', 'gif'])
+      for (const quality of ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
+        for (const complexity of ['low', 'medium', 'high'] as const) {
+          await generateOpenAI(request({ model, options: { ...request().options, quality, complexity } }))
+          expect(JSON.parse(fetcher.mock.lastCall![1].body)).toMatchObject({ model, quality, complexity })
+        }
+      }
+    }
+  })
+
+  it('rejects incompatible streaming choices', async () => {
     const base = request()
-    await expect(generateOpenAI(request({ model: 'gpt-image-2', options: { ...base.options, quality: 'max' } }))).rejects.toThrow(/quality/i)
-    await expect(generateOpenAI(request({ model: 'gpt-image-2.5-flare', options: { ...base.options, complexity: 'low' } }))).rejects.toThrow(/complexity/i)
     await expect(generateOpenAI(request({ options: { ...base.options, outputFormat: 'gif', stream: true } }))).rejects.toThrow(/stream/i)
   })
 
