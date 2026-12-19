@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { forwardRef, useImperativeHandle } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,16 +13,20 @@ const editorState = vi.hoisted(() => ({
 }))
 
 vi.mock('./editor/CanvasEditor', () => ({
-  default: forwardRef(function TestCanvas({ image }: { image: Blob | null }, ref) {
+  default: forwardRef(function TestCanvas({ image, onImageInfo }: { image: Blob | null; onImageInfo: (info: { width: number; height: number }) => void }, ref) {
+    const [drawn, setDrawn] = useState(false)
+    useEffect(() => {
+      if (image) onImageInfo({ width: 640, height: 480 })
+    }, [image, onImageInfo])
     useImperativeHandle(ref, () => ({
       exportLayers: async () => image ? {
         source: editorState.source ?? image,
         ...(editorState.mask ? { mask: editorState.mask, selection: editorState.selection } : {}),
       } : null,
-      hasEdits: () => editorState.dirty,
+      hasEdits: () => editorState.dirty || drawn,
       undo: editorState.undo, clear: () => {}, fit: () => {},
     }))
-    return <div>{image ? <><span>Image ready on canvas</span><span data-testid="canvas-image-size">{image.size}</span></> : 'Empty canvas'}</div>
+    return <div>{image ? <><span>Image ready on canvas</span><span data-testid="canvas-image-size">{image.size}</span><button type="button" onClick={() => setDrawn(true)}>Draw stroke</button>{drawn && <span>Stroke on canvas</span>}</> : 'Empty canvas'}</div>
   }),
 }))
 
@@ -121,6 +125,29 @@ describe('image studio workflow', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Original model is unavailable; the provider default is selected.')
     expect(screen.getByText('Image ready on canvas')).toBeInTheDocument()
     expect((await listHistory()).find(item => item.id === saved.id)?.model).toBe(oldModel)
+  })
+
+  it('preserves strokes on canceled reselection and restores dimensions after discarding them', async () => {
+    const user = userEvent.setup()
+    await saveHistory({
+      provider: 'openai', model: 'gpt-image-2.6-flare', mode: 'generate', prompt: 'Saved image',
+      image: new Blob(['image'], { type: 'image/png' }), options: { ...DEFAULT_OPTIONS },
+    })
+    render(<App />)
+    const historyItem = await screen.findByRole('button', { name: 'Open history image: Saved image' })
+    await user.click(historyItem)
+    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Draw stroke' }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await user.click(historyItem)
+    expect(screen.getByText('Stroke on canvas')).toBeInTheDocument()
+    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
+    await user.click(historyItem)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Stroke on canvas')).not.toBeInTheDocument()
+    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
+    await user.click(historyItem)
+    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
   })
 
   it('remembers a user-supplied key and generates an image into local history', async () => {

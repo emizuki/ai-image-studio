@@ -30,6 +30,12 @@ export function scalePan(pan: { x: number; y: number }, oldZoom: number, newZoom
   return { x: pan.x * ratio, y: pan.y * ratio }
 }
 
+export function validateOpenAIMarkupSize(width: number, height: number, hasMarkup: () => boolean) {
+  if (width * height > 16_777_216 && hasMarkup()) {
+    throw new Error('OpenAI markup supports images up to 16,777,216 pixels. Resize the image or remove the markup.')
+  }
+}
+
 export function validateGeminiMaskSource(width: number, height: number, rgba?: Uint8ClampedArray) {
   if (Math.max(width / height, height / width) > 8) throw new Error('Gemini masks require an image aspect ratio no greater than 8:1.')
   if (width * height < 512 * 512) throw new Error('Gemini masks require at least 512×512 pixels.')

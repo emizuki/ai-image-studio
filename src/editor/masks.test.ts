@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { convertMask, fitTransform, imagePoint, EditHistory, validateGeminiMaskSource, scalePan } from './masks'
+import { convertMask, fitTransform, imagePoint, EditHistory, validateGeminiMaskSource, validateOpenAIMarkupSize, scalePan } from './masks'
 
 describe('mask export', () => {
   it('makes painted pixels transparent for OpenAI and white for Gemini', () => {
@@ -50,6 +50,23 @@ describe('edit history', () => {
     history.reset()
     expect(history.hasEdits()).toBe(false)
     expect(history.visible()).toEqual([])
+  })
+})
+
+describe('OpenAI markup dimensions', () => {
+  it.each([[4097, 4096], [6000, 4000], [8192, 8192]])(
+    'rejects painted markup on an image of %i × %i pixels',
+    (width, height) => {
+      expect(() => validateOpenAIMarkupSize(width, height, () => true)).toThrow(/16,777,216/)
+    },
+  )
+
+  it('accepts painted markup exactly at the pixel limit', () => {
+    expect(() => validateOpenAIMarkupSize(4096, 4096, () => true)).not.toThrow()
+  })
+
+  it('allows large images when all markup has been erased', () => {
+    expect(() => validateOpenAIMarkupSize(8192, 8192, () => false)).not.toThrow()
   })
 })
 

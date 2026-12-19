@@ -71,10 +71,12 @@ export default function Inspector(props: InspectorProps) {
           {options.count === 1 && !['gif', 'svg'].includes(options.outputFormat) && <><label className="check-row field-gap"><input type="checkbox" checked={options.stream} onChange={event => set('stream', event.target.checked)} /> Stream previews</label>{options.stream && <><label className="studio-label field-gap" htmlFor="partials">Partial previews</label><input className="studio-input" id="partials" type="number" min="1" max="3" value={options.partialImages} onChange={event => set('partialImages', Number(event.target.value))} /></>}</>}
         </div></details>}
       </section>
-      <div className="submit-area"><button type="submit" className="studio-button studio-button--primary generate-button" disabled={!prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button><p className="helper-text">Uses your own API key · Provider charges may apply</p></div>
     </fieldset>
-    {busy && <div className="request-progress"><span><LoaderCircle size={15} className="spin" /> Creating your image…</span><button className="text-button" type="button" onClick={props.onCancel}>Cancel</button></div>}
-    {error && <p role="alert" className="error-message inspector-message">{error}</p>}
-    {notice && <p role="status" className="notice-message inspector-message">{notice}</p>}
+    <div className="submit-area">
+      {busy && <div className="request-progress"><span role="status"><LoaderCircle size={15} className="spin" /> Creating your image…</span><button className="text-button" type="button" onClick={props.onCancel}>Cancel</button></div>}
+      {error && <p role="alert" className="error-message inspector-message">{error}</p>}
+      {notice && <p role="status" className="notice-message inspector-message">{notice}</p>}
+      <button type="submit" className="studio-button studio-button--primary generate-button" disabled={busy || !prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button><p className="helper-text">Uses your own API key · Provider charges may apply</p>
+    </div>
   </form>
 }

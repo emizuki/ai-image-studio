@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { EditorHandle, EditorLayers, EditorProps, Provider } from '../types'
-import { convertMask, EditHistory, fitTransform, imagePoint, scalePan, validateGeminiMaskSource } from './masks'
+import { convertMask, EditHistory, fitTransform, imagePoint, scalePan, validateGeminiMaskSource, validateOpenAIMarkupSize } from './masks'
 import type { Stroke } from './masks'
 
 type DocumentLayers = { source: Blob; image: HTMLImageElement; mask: HTMLCanvasElement; markup: HTMLCanvasElement }
@@ -54,6 +54,16 @@ function drawSegment(current: DocumentLayers, stroke: Stroke, from: Stroke['poin
 
 function hasPixels(data: Uint8ClampedArray) {
   for (let i = 3; i < data.length; i += 4) if (data[i]) return true
+  return false
+}
+
+function canvasHasPixels(canvas: HTMLCanvasElement) {
+  const ctx = context(canvas)
+  const rows = Math.max(1, Math.floor(262_144 / canvas.width))
+  for (let y = 0; y < canvas.height; y += rows) {
+    const height = Math.min(rows, canvas.height - y)
+    if (hasPixels(ctx.getImageData(0, y, canvas.width, height).data)) return true
+  }
   return false
 }
 
@@ -207,6 +217,13 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       const current = doc.current
       if (!current) return null
       const { width, height } = current.mask
+      if (provider === 'openai') {
+        validateOpenAIMarkupSize(width, height, () => {
+          const mayContainMarkup = active.current?.stroke?.tool === 'markup' ||
+            history.current.visible().some(stroke => stroke.tool === 'markup')
+          return mayContainMarkup && canvasHasPixels(current.markup)
+        })
+      }
       const maskData = context(current.mask).getImageData(0, 0, width, height)
       const markupData = context(current.markup).getImageData(0, 0, width, height)
       const sourceType = current.source.type.toLowerCase().split(';')[0]

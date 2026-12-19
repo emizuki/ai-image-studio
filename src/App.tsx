@@ -51,6 +51,7 @@ export default function App() {
   const [keys, setKeys] = useState(readKeys)
   const [keyDialog, setKeyDialog] = useState(false)
   const [image, setImage] = useState<Blob | null>(null)
+  const [editorRevision, setEditorRevision] = useState(0)
   const [lastEdit, setLastEdit] = useState<{ before: Blob; beforeId: string | null; resultIds: string[] } | null>(null)
   const [comparing, setComparing] = useState(false)
   const [partial, setPartial] = useState<Blob | null>(null)
@@ -186,6 +187,7 @@ export default function App() {
     if (editor.current?.hasEdits() && !window.confirm('Open another image and discard the current brush strokes?')) return
     const availableModels = item.provider === 'openai' ? OPENAI_MODELS : GEMINI_MODELS
     const nextModel = availableModels.includes(item.model) ? item.model : item.provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
+    if (item.image === image) setEditorRevision(previous => previous + 1)
     setImage(item.image)
     setLastEdit(previous => previous?.resultIds.includes(item.id) ? previous : null)
     setComparing(false)
@@ -340,7 +342,7 @@ export default function App() {
       tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
         <div className="canvas-topline"><span>WORKSPACE <span className="topline-slash">/</span> {image ? 'UNTITLED IMAGE' : 'NEW CANVAS'}</span><span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : 'READY TO CREATE'}</span></div>
-        {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><Sparkles size={26} strokeWidth={1.4} /></div><span className="eyebrow">YOUR CANVAS AWAITS</span><h2>It starts with an idea.</h2><p>Describe what you imagine, or bring in an image and make it your own.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image <span>↗</span></button><span className="empty-hint">DROP AN IMAGE HERE · OR PASTE FROM CLIPBOARD</span></div>}
+        {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor key={editorRevision} ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><Sparkles size={26} strokeWidth={1.4} /></div><span className="eyebrow">YOUR CANVAS AWAITS</span><h2>It starts with an idea.</h2><p>Describe what you imagine, or bring in an image and make it your own.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image <span>↗</span></button><span className="empty-hint">DROP AN IMAGE HERE · OR PASTE FROM CLIPBOARD</span></div>}
         {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
         {partial && <PartialPreview image={partial} />}
         <div className="canvas-toolbar floating-toolbar">{image && <>

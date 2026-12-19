@@ -71,13 +71,13 @@
 .generate-button { width: 100%; min-height: 44px; font-size: 12px; }
 .generate-button span { margin-left: auto; font-size: 15px; }
 .submit-area .helper-text { text-align: center; }
-.request-progress { display: flex; justify-content: space-between; gap: 10px; margin: 0 18px 15px; color: #ddc4a9; font-size: 11px; }
+.request-progress { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 15px; color: #ddc4a9; font-size: 11px; }
 .request-progress span { display: inline-flex; align-items: center; gap: 7px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .error-message, .notice-message { padding: 10px 12px; border: 1px solid #775047; border-radius: 6px; background: #402a27; color: #ffd3c7; font-size: 11px; line-height: 1.5; }
 .notice-message { border-color: #52644b; background: #29352a; color: #cbe3bc; }
-.inspector-message { margin: 0 18px 16px; }
+.inspector-message { margin: 0 0 16px; overflow-wrap: anywhere; }
 .history-section { border-top: 1px solid #3b3a36; border-bottom: 0; }
 .history-section .section-title-row { margin-bottom: 14px; }
 .history-section .studio-icon-button { width: 27px; min-width: 27px; height: 27px; min-height: 27px; }
