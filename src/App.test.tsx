@@ -70,6 +70,43 @@ describe('image studio workflow', () => {
   })
 
   it.each([
+    ['1K · Square', '1024x1024'],
+    ['4K · Landscape', '3840x2160'],
+    ['4K · Portrait', '2160x3840'],
+  ])('requests the selected OpenAI resolution %s', async (label, size) => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(new Response(JSON.stringify(imageResponse), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(/openai api key/i), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    await user.selectOptions(screen.getByLabelText(/^size$/i), screen.getByRole('option', { name: label }))
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Test resolution')
+    await user.click(screen.getByRole('button', { name: /generate image/i }))
+    await screen.findByRole('button', { name: 'Open history image: Test resolution' })
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ size })
+  })
+
+  it('rejects a custom 8K OpenAI size before sending a request', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: /api keys/i }))
+    await user.type(screen.getByLabelText(/openai api key/i), 'test-key')
+    await user.click(screen.getByRole('button', { name: /save keys/i }))
+    await user.selectOptions(screen.getByLabelText(/^size$/i), 'custom')
+    await user.clear(screen.getByLabelText(/custom width/i))
+    await user.type(screen.getByLabelText(/custom width/i), '7680x4320')
+    await user.type(screen.getByLabelText(/^prompt$/i), 'Test resolution')
+    await user.click(screen.getByRole('button', { name: /generate image/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('3840')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
     ['openai', 'gpt-image-2.5-flare', 'gpt-image-2.6-flare'],
     ['gemini', 'gemini-2.5-flash-image', 'gemini-nano-banana-3'],
   ] as const)('preserves %s history from a retired model and selects the current default', async (provider, oldModel, currentModel) => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Download, ImagePlus, Trash2, Upload } from 'lucide-react'
+import { Download, ImagePlus, Trash2, Upload, X } from 'lucide-react'
 import type { HistoryItem } from '../types'
 
 interface HistoryPanelProps {
@@ -35,10 +35,10 @@ export default function HistoryPanel({ items, selectedId, disabled, unsavedIds, 
     </div>
     {items.length === 0 ? <div className="history-empty"><ImagePlus size={18} /><span>Your creations will live here, on this device.</span></div> :
       <div className="history-grid">{items.map(item => <div className="history-tile" key={item.id}>
-        <button type="button" className="history-card" disabled={disabled} aria-pressed={selectedId === item.id} aria-label={`Open history image: ${item.prompt}`} onClick={() => onSelect(item)}>
+        <button type="button" className="history-card" disabled={disabled} aria-pressed={selectedId === item.id} aria-label={`Open history image: ${item.prompt}`} title={item.prompt} onClick={() => onSelect(item)}>
           <Thumbnail image={item.image} />{unsavedIds.has(item.id) && <span className="unsaved-badge">NOT SAVED</span>}<span className="history-prompt">{item.prompt}</span>
         </button>
-        <button type="button" className="history-delete" disabled={disabled} aria-label={`Delete history image: ${item.prompt}`} onClick={() => onDelete(item)}><span aria-hidden="true">×</span></button>
+        <button type="button" className="history-delete" disabled={disabled} aria-label={`Delete history image: ${item.prompt}`} onClick={() => onDelete(item)}><X size={14} aria-hidden="true" /></button>
       </div>)}</div>}
     <p className="helper-text history-note">Stored locally. Export a backup to keep your work safe.</p>
   </section>

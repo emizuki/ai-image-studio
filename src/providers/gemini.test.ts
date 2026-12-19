@@ -81,10 +81,10 @@ describe('generateGemini', () => {
     expect(bodyOf(fetchMock).generationConfig).toEqual({ responseModalities: ['TEXT', 'IMAGE'] })
   })
 
-  it('allows 4K selected for a valid hard mask while omitting imageConfig', async () => {
+  it.each(['1K', '4K', '8K'] as const)('ignores the selected %s resolution for a native hard mask', async imageSize => {
     const fetchMock = vi.fn().mockResolvedValue(success()); vi.stubGlobal('fetch', fetchMock)
     const base = request({ mode: 'edit', images: [image('base')], mask: png() })
-    await generateGemini({ ...base, options: { ...base.options, imageSize: '4K' } })
+    await generateGemini({ ...base, options: { ...base.options, imageSize } })
     expect(bodyOf(fetchMock).generationConfig).toEqual({ responseModalities: ['TEXT', 'IMAGE'] })
   })
 
