@@ -329,7 +329,7 @@ describe('image studio workflow', () => {
     await user.type(screen.getByLabelText(/^images$/i), '2')
     await user.click(screen.getByRole('button', { name: /generate image/i }))
     expect(await screen.findAllByRole('button', { name: 'Open history image: Two saved outputs' })).toHaveLength(2)
-    expect(screen.getByRole('alert')).toHaveTextContent(/not saved/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not saved/i)
     expect(screen.getAllByText('NOT SAVED')).toHaveLength(2)
   })
 

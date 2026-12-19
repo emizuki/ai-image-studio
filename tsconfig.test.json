@@ -4,6 +4,6 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
-  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test"],
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test", "e2e/**/*.e2e.ts", "playwright.config.ts"],
   "exclude": []
 }
