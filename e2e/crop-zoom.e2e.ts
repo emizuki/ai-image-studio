@@ -10,7 +10,7 @@ async function openImage(page: Page) {
   await page.locator('input[type="file"][accept*="image/png"]').setInputFiles({
     name: 'crop-fixture.png', mimeType: 'image/png', buffer: fixture,
   })
-  await expect(page.getByText('512 × 512 PX', { exact: true })).toBeVisible()
+  await expect(page.getByText('512 × 512 px', { exact: true })).toBeVisible()
 }
 
 async function imagePosition(page: Page, x: number, y: number, width = 512, height = 512) {
@@ -64,8 +64,8 @@ async function exportedImage(page: Page) {
 }
 
 async function dimensions(page: Page) {
-  const text = await page.locator('.document-meta').innerText()
-  const match = /^(\d+) × (\d+) PX$/.exec(text)
+  const text = await page.getByRole('contentinfo').getByText(/^\d+ × \d+ px$/).innerText()
+  const match = /^(\d+) × (\d+) px$/.exec(text)
   if (!match) throw new Error(`Missing image dimensions: ${text}`)
   return { width: Number(match[1]), height: Number(match[2]) }
 }
@@ -181,7 +181,7 @@ test('crop preview can be canceled and fixed and custom ratios produce exported 
   await page.getByRole('button', { name: 'Cancel crop' }).click()
   await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Apply edit' })).toBeEnabled()
-  await expect(page.getByText('512 × 512 PX', { exact: true })).toBeVisible()
+  await expect(page.getByText('512 × 512 px', { exact: true })).toBeVisible()
   expect(await exportedImage(page)).toMatchObject({ width: 512, height: 512 })
 
   for (const [label, expected] of [['Original', 1], ['1:1', 1], ['4:5', 4 / 5], ['5:7', 5 / 7], ['2:3', 2 / 3], ['16:9', 16 / 9]] as const) {
@@ -196,7 +196,7 @@ test('crop preview can be canceled and fixed and custom ratios produce exported 
     const size = await dimensions(page)
     expect(await exportedImage(page)).toMatchObject(size)
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect(page.getByText('512 × 512 PX', { exact: true })).toBeVisible()
+    await expect(page.getByText('512 × 512 px', { exact: true })).toBeVisible()
   }
 
   await page.getByRole('button', { name: 'Crop tool' }).click()
@@ -250,7 +250,7 @@ test('cropping keeps mask and markup aligned and Undo restores both with the ori
   await expect.poll(() => pixel(page, 80, 80, size.width, size.height)).toEqual(beforeNewStroke)
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
-  await expect(page.getByText('512 × 512 PX', { exact: true })).toBeVisible()
+  await expect(page.getByText('512 × 512 px', { exact: true })).toBeVisible()
   await expect.poll(() => pixel(page, 192, 256)).toEqual(maskPainted)
   await expect.poll(() => pixel(page, 320, 256)).toEqual(markupPainted)
   expect(await exportedImage(page)).toEqual(originalExport)
@@ -331,7 +331,7 @@ for (const format of ['gif', 'svg'] as const) {
     await page.getByLabel('Format', { exact: true }).selectOption(format)
     await page.getByLabel('Prompt', { exact: true }).fill('Create a small image')
     await page.getByRole('button', { name: 'Generate image' }).click()
-    await expect(page.getByText('8 × 8 PX', { exact: true })).toBeVisible()
+    await expect(page.getByText('8 × 8 px', { exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Crop tool' }).click()
     await page.getByLabel('Crop ratio', { exact: true }).selectOption({ label: '4:5' })
@@ -362,7 +362,7 @@ for (const format of ['gif', 'svg'] as const) {
     expect(pixel).toEqual(format === 'gif' ? [255, 0, 0, 255] : [0, 255, 0, 255])
 
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect(page.getByText('8 × 8 PX', { exact: true })).toBeVisible()
+    await expect(page.getByText('8 × 8 px', { exact: true })).toBeVisible()
     const originalPending = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Export', exact: true }).click()
     expect((await originalPending).suggestedFilename()).toMatch(new RegExp(`\\.${format}$`))
@@ -392,7 +392,7 @@ test('unexported crop asks before replacing the image, and cancel preserves it',
   })
   await (await acceptPromise).accept()
   await acceptedReplacement
-  await expect(page.getByText('512 × 512 PX', { exact: true })).toBeVisible()
+  await expect(page.getByText('512 × 512 px', { exact: true })).toBeVisible()
 })
 
 test('compact mobile keeps the crop canvas usable and restores the inspector', async ({ page }) => {

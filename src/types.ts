@@ -93,6 +93,7 @@ export interface EditorProps {
   onZoomChange: (zoom: number) => void
   onImageChange: (image: Blob, change: EditorImageChange) => void
   onCropRectChange: (rect: CropRect | null) => void
+  onDirtyChange?: (dirty: boolean) => void
   onImageInfo?: (info: { width: number; height: number } | null) => void
   onDropImage?: (file: File) => void
 }

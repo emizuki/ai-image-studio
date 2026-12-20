@@ -67,7 +67,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
-test('reselecting a history image preserves canceled strokes and restores the original when discarded', async ({ page }) => {
+test('reselecting a history image opens a fresh workspace without discarding strokes or undo', async ({ page }) => {
   // This flow must never make a provider request, even if a future UI change initiates one.
   await page.route(/^https:\/\/(api\.openai\.com|generativelanguage\.googleapis\.com)\//, route => route.abort())
   await page.goto('/')
@@ -101,10 +101,10 @@ test('reselecting a history image preserves canceled strokes and restores the or
   await expect(tile).toBeVisible()
   await tile.click()
   await expect(page.getByRole('main', { name: 'Recent creations' })).toBeHidden()
-  const dimensions = page.getByText('512 × 512 PX', { exact: true })
+  const dimensions = page.getByText('512 × 512 px', { exact: true }).filter({ visible: true })
   await expect(dimensions).toBeVisible()
 
-  const canvas = page.getByLabel('Image editing canvas')
+  const canvas = page.getByLabel('Image editing canvas').filter({ visible: true })
   const centerPixel = () => canvas.evaluate((element: HTMLCanvasElement) => {
     const ctx = element.getContext('2d')!
     return Array.from(ctx.getImageData(Math.floor(element.width / 2), Math.floor(element.height / 2), 1, 1).data)
@@ -128,38 +128,21 @@ test('reselecting a history image preserves canceled strokes and restores the or
   await expect(dimensions).toBeVisible()
   await expect.poll(centerPixel).toEqual(painted)
 
+  const tabs = page.getByRole('tablist', { name: 'Open workspaces' }).getByRole('tab')
+  const before = await tabs.count()
+  let dialogs = 0
+  page.on('dialog', dialog => { dialogs++; void dialog.dismiss() })
   await page.getByRole('link', { name: 'Library' }).click()
-  await expect(page.getByRole('main', { name: 'Recent creations' })).toBeVisible()
-  const cancelDialog = page.waitForEvent('dialog')
-  const cancelClick = tile.click()
-  const canceled = await cancelDialog
-  expect(canceled.type()).toBe('confirm')
-  expect(canceled.message()).toMatch(/discard.*brush strokes/i)
-  await canceled.dismiss()
-  await cancelClick
-  await expect(page.getByRole('main', { name: 'Recent creations' })).toBeVisible()
-  await page.getByRole('link', { name: 'Editor' }).click()
-  await expect(dimensions).toBeVisible()
-  await expect.poll(centerPixel).toEqual(painted)
-
-  await page.getByRole('link', { name: 'Library' }).click()
-  await expect(page.getByRole('main', { name: 'Recent creations' })).toBeVisible()
-  const acceptDialog = page.waitForEvent('dialog')
-  const acceptClick = tile.click()
-  const accepted = await acceptDialog
-  expect(accepted.type()).toBe('confirm')
-  await accepted.accept()
-  await acceptClick
+  await tile.click()
+  await expect(tabs).toHaveCount(before + 1)
   await expect(page.getByRole('main', { name: 'Recent creations' })).toBeHidden()
-  await expect(dimensions).toBeVisible()
   await expect.poll(centerPixel).toEqual(original)
 
-  for (let i = 0; i < 2; i++) {
-    await page.getByRole('link', { name: 'Library' }).click()
-    await expect(page.getByRole('main', { name: 'Recent creations' })).toBeVisible()
-    await tile.click()
-    await expect(page.getByRole('main', { name: 'Recent creations' })).toBeHidden()
-    await expect(dimensions).toBeVisible()
-    await expect.poll(centerPixel).toEqual(original)
-  }
+  await tabs.nth(before - 1).click()
+  await expect.poll(centerPixel).toEqual(painted)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(centerPixel).toEqual(original)
+  await tabs.nth(before).click()
+  await expect.poll(centerPixel).toEqual(original)
+  expect(dialogs).toBe(0)
 })

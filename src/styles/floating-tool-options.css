@@ -1,0 +1,76 @@
+.floating-tool-options {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: hidden;
+  border: 1px solid #5a5a5a;
+  border-radius: 5px;
+  background: #262626;
+  color: #eee;
+  font-size: 11px;
+}
+
+.floating-tool-options[hidden],
+.floating-tool-options__content[hidden] { display: none; }
+
+.floating-tool-options__header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  padding: 2px 4px;
+  background: #333;
+}
+
+.floating-tool-options__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  color: #eee;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.floating-tool-options__handle,
+.floating-tool-options__toggle {
+  display: grid;
+  flex: 0 0 32px;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #d0d0d0;
+}
+
+.floating-tool-options__handle { cursor: grab; touch-action: none; }
+.floating-tool-options__handle:active { cursor: grabbing; }
+.floating-tool-options__handle:hover,
+.floating-tool-options__toggle:hover { background: #484848; color: #fff; }
+.floating-tool-options__handle:focus-visible,
+.floating-tool-options__toggle:focus-visible { outline-offset: -2px; }
+
+.floating-tool-options__content {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+@media (max-width: 680px) {
+  .floating-tool-options__handle,
+  .floating-tool-options__toggle { flex-basis: 44px; width: 44px; height: 44px; }
+}
+
+@media (max-width: 400px) {
+  .floating-tool-options { max-width: calc(100vw - 12px); }
+  .floating-tool-options__content { padding: 6px; }
+}

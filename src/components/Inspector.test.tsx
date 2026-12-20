@@ -6,8 +6,8 @@ import Inspector from './Inspector'
 const props = {
   provider: 'openai' as const, model: 'gpt-image-1', mode: 'generate' as const,
   options: DEFAULT_OPTIONS, prompt: 'A landscape', references: [], hasImage: false,
-  busy: false, cropApplying: false, cropActive: false, error: '', notice: '',
-  onProvider: vi.fn(), onModel: vi.fn(), onMode: vi.fn(), onOptions: vi.fn(),
+  busy: false, requestBusyElsewhere: false, cropApplying: false, cropActive: false, customSize: false, error: '', notice: '',
+  onProvider: vi.fn(), onModel: vi.fn(), onMode: vi.fn(), onOptions: vi.fn(), onCustomSizeChange: vi.fn(),
   onPrompt: vi.fn(), onReferences: vi.fn(), onSubmit: vi.fn(), onCancel: vi.fn(),
 }
 

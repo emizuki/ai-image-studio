@@ -13,14 +13,8 @@
 .canvas-stage { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .brush-control { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; color: #d5d5d5; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .brush-control input { width: 88px; }
-.canvas-document-bar { display: flex; align-items: stretch; justify-content: space-between; gap: 12px; min-width: 0; min-height: 35px; padding-right: 14px; border-bottom: 1px solid #454545; background: #202020; }
-.document-tab { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(340px, 70%); padding: 0 14px; border-right: 1px solid #4a4a4a; background: #353535; color: #eee; font-size: 11px; font-weight: 600; }
-.document-tab svg { flex: 0 0 auto; color: #a4c9f6; }
-.document-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.document-meta { align-self: center; flex: 0 0 auto; color: #bcbcbc; font-size: 10px; font-variant-numeric: tabular-nums; }
 .crop-zoom-toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
 .crop-zoom-toolbar .studio-icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
-.canvas-document-bar .crop-controls { padding: 4px 0; }
 .canvas-viewport { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #303030; }
 .editor-frame { flex: 1; min-width: 0; min-height: 0; }
 .compare-view { position: absolute; z-index: 2; inset: 0; overflow: hidden; background: #202124; }
@@ -93,17 +87,9 @@
 .modal-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
 .update-banner { position: fixed; z-index: 50; right: 18px; bottom: 48px; display: flex; align-items: center; gap: 12px; max-width: min(420px, calc(100vw - 36px)); padding: 12px; border: 1px solid #6688ad; border-radius: 5px; background: #282f37; color: #e0ecf8; font-size: 12px; }
 .update-banner span { flex: 1; }
-@media (max-width: 1100px) {
-  .canvas-document-bar--cropping { flex-wrap: wrap; gap: 0 4px; padding-right: 8px; }
-  .canvas-document-bar--cropping .document-tab { flex: 1 1 0; max-width: none; min-height: 35px; }
-  .canvas-document-bar--cropping .crop-controls { flex: 1 0 100%; padding: 6px 4px 8px 12px; }
-  .canvas-document-bar--cropping .document-meta { display: none; }
-}
 @media (max-width: 680px) {
   .tool-divider { width: 1px; height: 24px; margin: 0 3px; }
-  .workspace-shell:has(.canvas-document-bar--cropping) .workspace-inspector { display: none; }
-  .canvas-document-bar--cropping .document-tab { min-height: 44px; }
-  .canvas-document-bar:has(.brush-control) .document-meta { display: none; }
+  .workspace-shell:has(.canvas-stage--cropping) .workspace-inspector { display: none; }
   .crop-zoom-toolbar .studio-icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .canvas-viewport { min-height: 0; overflow: auto; }
   .empty-state { min-height: 100%; padding: 16px 20px; }

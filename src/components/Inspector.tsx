@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { ImagePlus, LoaderCircle, Sparkles, X } from 'lucide-react'
 import { GEMINI_IMAGE_SIZES, GEMINI_MODELS, GEMINI_RATIOS } from '../providers/gemini'
 import { getOpenAIFormats, OPENAI_MODELS } from '../providers/openai-options'
@@ -13,14 +13,17 @@ interface InspectorProps {
   references: File[]
   hasImage: boolean
   busy: boolean
+  requestBusyElsewhere: boolean
   cropApplying: boolean
   cropActive: boolean
+  customSize: boolean
   error: string
   notice: string
   onProvider: (provider: Provider) => void
   onModel: (model: string) => void
   onMode: (mode: ImageMode) => void
   onOptions: (options: ImageOptions) => void
+  onCustomSizeChange: (custom: boolean) => void
   onPrompt: (prompt: string) => void
   onReferences: (files: File[]) => void
   onSubmit: () => void
@@ -30,8 +33,8 @@ interface InspectorProps {
 const presets = ['auto', '1024x1024', '1536x1024', '1024x1536', '2048x2048', '2048x1152', '1152x2048', '3840x2160', '2160x3840']
 
 export default function Inspector(props: InspectorProps) {
-  const { provider, model, mode, options, prompt, references, hasImage, busy, cropApplying, cropActive, error, notice } = props
-  const [customSize, setCustomSize] = useState(false)
+  const { provider, model, mode, options, prompt, references, hasImage, busy, requestBusyElsewhere, cropApplying, cropActive, customSize, error, notice } = props
+  const setCustomSize = props.onCustomSizeChange
   const referenceInput = useRef<HTMLInputElement>(null)
   const set = <K extends keyof ImageOptions>(key: K, value: ImageOptions[K]) => props.onOptions({ ...options, [key]: value })
   const isCustom = customSize || !presets.includes(options.size)
@@ -81,8 +84,9 @@ export default function Inspector(props: InspectorProps) {
       {cropApplying && <div className="request-progress"><span role="status"><LoaderCircle size={15} className="spin" /> Applying crop…</span></div>}
       {error && <p role="alert" className="error-message inspector-message">{error}</p>}
       {notice && <p role="status" className="notice-message inspector-message">{notice}</p>}
-      <button type="submit" className="studio-button studio-button--primary generate-button" disabled={busy || cropApplying || cropActive || !prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button>
+      <button type="submit" className="studio-button studio-button--primary generate-button" disabled={busy || requestBusyElsewhere || cropApplying || cropActive || !prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button>
       {cropActive && <p className="helper-text">Apply or cancel the crop before editing.</p>}
+      {requestBusyElsewhere && <p className="helper-text">Another workspace is creating an image.</p>}
       <p className="helper-text">Uses your own API key · Provider charges may apply</p>
     </div>
   </form>

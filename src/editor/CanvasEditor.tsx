@@ -91,7 +91,7 @@ function canvasHasPixels(canvas: HTMLCanvasElement) {
 }
 
 const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor(
-  { image, tool, brushSize, zoom, cropRatio, onZoomChange, onImageChange, onCropRectChange, onImageInfo, onDropImage }, ref,
+  { image, tool, brushSize, zoom, cropRatio, onZoomChange, onImageChange, onCropRectChange, onDirtyChange, onImageInfo, onDropImage }, ref,
 ) {
   const container = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -115,12 +115,23 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
   const errorRef = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const infoCallback = useRef(onImageInfo)
+  const dirtyCallback = useRef(onDirtyChange)
+  const notifiedDirty = useRef(false)
+  const hasEdits = useCallback(() => history.current.hasEdits() || (!!active.current?.stroke && active.current.stroke.tool !== 'eraser'), [])
+  const notifyDirty = useCallback(() => {
+    const dirty = hasEdits()
+    if (dirty !== notifiedDirty.current) {
+      notifiedDirty.current = dirty
+      dirtyCallback.current?.(dirty)
+    }
+  }, [hasEdits])
 
   useLayoutEffect(() => {
     infoCallback.current = onImageInfo
+    dirtyCallback.current = onDirtyChange
     pan.current = scalePan(pan.current, zoomRef.current, zoom)
     zoomRef.current = zoom
-  }, [onImageInfo, zoom])
+  }, [onDirtyChange, onImageInfo, zoom])
 
   const reportError = useCallback((cause: unknown) => {
     const message = cause instanceof Error ? cause.message : 'The image editor encountered an error.'
@@ -244,6 +255,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     doc.current = null
     history.current.reset()
     active.current = null
+    notifyDirty()
     touches.current.clear()
     multiTouch.current = false
     pan.current = { x: 0, y: 0 }
@@ -271,7 +283,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     loaded.onerror = () => { if (!disposed) reportError(new Error('Could not load the selected image.')) }
     loaded.src = url
     return () => { disposed = true; loaded.onload = null; loaded.onerror = null; URL.revokeObjectURL(url) }
-  }, [image, redraw, reportError])
+  }, [image, redraw, reportError, notifyDirty])
 
   const cropRatioRef = useRef(cropRatio)
   cropRatioRef.current = cropRatio
@@ -294,13 +306,14 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     revision.current++
     const wasDrawing = !!active.current?.stroke
     active.current = null
+    if (wasDrawing) notifyDirty()
     const current = doc.current
     cropRect.current = tool === 'crop' && current
       ? fitCrop(current.image.naturalWidth, current.image.naturalHeight, cropRatio)
       : null
     cropCallback.current(cropRect.current)
     try { if (wasDrawing) replay(); else redraw() } catch (cause) { reportError(cause) }
-  }, [tool, cropRatio, redraw, replay, reportError])
+  }, [tool, cropRatio, redraw, replay, reportError, notifyDirty])
 
   const updateCrop = (rect: CropRect) => {
     cropRect.current = rect
@@ -373,13 +386,14 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       }
       return result
     },
-    hasEdits() { return history.current.hasEdits() || (!!active.current?.stroke && active.current.stroke.tool !== 'eraser') },
+    hasEdits,
     undo() {
       try {
         revision.current++
         const wasDrawing = !!active.current?.stroke
         active.current = null
         const action = wasDrawing ? undefined : history.current.undo()
+        notifyDirty()
         if (action?.tool === 'crop' && cropSnapshot.current) {
           doc.current = cropSnapshot.current
           cropSnapshot.current = null
@@ -402,6 +416,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         revision.current++
         active.current = null
         history.current.clear()
+        notifyDirty()
         replay()
       } catch (cause) { reportError(cause) }
     },
@@ -479,13 +494,14 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         return false
       }
     },
-  }), [onImageChange, onZoomChange, redraw, replay, reportError])
+  }), [hasEdits, notifyDirty, onImageChange, onZoomChange, redraw, replay, reportError])
 
   const cancelActive = () => {
     if (!active.current) return
     const wasDrawing = !!active.current.stroke
     const priorCrop = active.current.crop?.rect
     active.current = null
+    if (wasDrawing) notifyDirty()
     if (wasDrawing) replay()
     if (priorCrop) updateCrop(priorCrop)
   }
@@ -543,8 +559,9 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         revision.current++
         drawSegment(doc.current, stroke, point, point)
         redraw()
+        notifyDirty()
       }
-    } catch (cause) { active.current = null; reportError(cause) }
+    } catch (cause) { active.current = null; notifyDirty(); reportError(cause) }
   }
 
   const pointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -583,7 +600,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         stroke.x = point.x; stroke.y = point.y
         redraw()
       }
-    } catch (cause) { active.current = null; reportError(cause) }
+    } catch (cause) { active.current = null; notifyDirty(); reportError(cause) }
   }
 
   return <div ref={container} aria-label="Image editor" role="region"
@@ -621,6 +638,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         if (active.current?.id === event.pointerId) {
           if (active.current.stroke) history.current.push(active.current.stroke)
           active.current = null
+          notifyDirty()
         }
       }}
       onPointerCancel={event => {

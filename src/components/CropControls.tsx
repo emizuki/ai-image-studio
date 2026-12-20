@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
 import type { CropRect } from '../types'
 import '../styles/crop.css'
@@ -30,6 +30,7 @@ function customRatio(width: string, height: string): number | null {
 }
 
 export default function CropControls({ originalRatio, rect, disabled, onRatioChange, onApply, onCancel }: CropControlsProps) {
+  const ratioId = useId()
   const [preset, setPreset] = useState<RatioPreset>('free')
   const [swapped, setSwapped] = useState(false)
   const [width, setWidth] = useState('1')
@@ -63,8 +64,8 @@ export default function CropControls({ originalRatio, rect, disabled, onRatioCha
   }
 
   return <div className="crop-controls" role="group" aria-label="Crop controls">
-    <label className="crop-control-label" htmlFor="crop-ratio">Ratio</label>
-    <select id="crop-ratio" className="studio-select crop-ratio-select" aria-label="Crop ratio" value={preset} disabled={disabled} onChange={(event) => selectPreset(event.target.value as RatioPreset)}>
+    <label className="crop-control-label" htmlFor={ratioId}>Ratio</label>
+    <select id={ratioId} className="studio-select crop-ratio-select" aria-label="Crop ratio" value={preset} disabled={disabled} onChange={(event) => selectPreset(event.target.value as RatioPreset)}>
       <option value="free">Free</option>
       <option value="original">{preset === 'original' && swapped ? 'Original (swapped)' : 'Original'}</option>
       <option value="1:1">1:1</option>

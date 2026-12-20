@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -141,7 +141,7 @@ describe('image studio workflow', () => {
     expect((await listHistory()).find(item => item.id === saved.id)?.model).toBe(oldModel)
   })
 
-  it('preserves strokes on canceled reselection and restores dimensions after discarding them', async () => {
+  it('opens history in a new workspace without discarding strokes in the original', async () => {
     const user = userEvent.setup()
     await saveHistory({
       provider: 'openai', model: 'gpt-image-2.6-flare', mode: 'generate', prompt: 'Saved image',
@@ -149,27 +149,20 @@ describe('image studio workflow', () => {
     })
     render(<App />)
     await openLibrary(user)
-    const historyItem = await screen.findByRole('button', { name: 'Open history image: Saved image' })
-    await user.click(historyItem)
+    await user.click(await screen.findByRole('button', { name: 'Open history image: Saved image' }))
     await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Draw stroke' }))
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const confirm = vi.spyOn(window, 'confirm')
     await openLibrary(user)
-    await user.click(historyItem)
-    expect(screen.getByRole('main', { name: 'Recent creations' })).toBeInTheDocument()
-    await openEditor(user)
-    expect(screen.getByText('Stroke on canvas')).toBeInTheDocument()
-    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
-    await openLibrary(user)
-    await user.click(historyItem)
+    await user.click(screen.getByRole('button', { name: 'Open history image: Saved image' }))
     await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
-    expect(confirm).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText('Stroke on canvas')).not.toBeInTheDocument()
-    expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
-    await openLibrary(user)
-    await user.click(historyItem)
-    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
+    expect(confirm).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('main', { name: 'Canvas' })).queryByText('Stroke on canvas')).not.toBeInTheDocument()
+    const tabs = screen.getAllByRole('tab', { name: /Saved image/ })
+    expect(tabs).toHaveLength(2)
+    await user.click(tabs[0])
+    expect(within(screen.getByRole('main', { name: 'Canvas' })).getByText('Stroke on canvas')).toBeVisible()
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
   })
 
@@ -194,9 +187,12 @@ describe('image studio workflow', () => {
     expect(await screen.findByRole('button', { name: 'Open history image: A red teapot on a wooden table' })).toBeInTheDocument()
     await openEditor(user)
     editorState.dirty = true
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await user.click(screen.getByRole('button', { name: 'New' }))
-    expect(screen.getByText('Image ready on canvas')).toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('main', { name: 'Canvas' })).getByRole('heading', { name: 'Start with an image' })).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /A red teapot on a wooden table/ }))
+    expect(within(screen.getByRole('main', { name: 'Canvas' })).getByText('Image ready on canvas')).toBeVisible()
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
     expect(editorState.undo).not.toHaveBeenCalled()
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
@@ -327,7 +323,10 @@ describe('image studio workflow', () => {
     await user.click(results[1])
     await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: /compare before and after/i })).toBeEnabled()
-    await user.upload(input, new File(['unrelated'], 'other.png', { type: 'image/png' }))
+    const activeInput = Array.from(view.container.querySelectorAll<HTMLInputElement>('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])'))
+      .find(element => !element.closest('[hidden]'))
+    expect(activeInput).toBeDefined()
+    await user.upload(activeInput!, new File(['unrelated'], 'other.png', { type: 'image/png' }))
     expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
   })
 

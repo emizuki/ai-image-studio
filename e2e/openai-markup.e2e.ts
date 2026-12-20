@@ -51,7 +51,7 @@ test('large OpenAI markup is blocked, but erased markup and mask-only edits can 
   const chooserPromise = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Open image', exact: true }).click()
   await (await chooserPromise).setFiles({ name: 'large.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
-  await expect(page.getByText('4097 × 4096 PX', { exact: true })).toBeVisible()
+  await expect(page.getByText('4097 × 4096 px', { exact: true })).toBeVisible()
   await page.getByLabel('Prompt').fill('Change the marked area')
 
   const canvas = page.getByLabel('Image editing canvas')
