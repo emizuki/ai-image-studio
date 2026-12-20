@@ -1,18 +1,18 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { Columns2, Download, ImagePlus, KeyRound, Maximize2, Plus, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import WorkspaceShell from './components/WorkspaceShell'
-import WorkspaceTabs from './components/WorkspaceTabs'
 import type { WorkspaceTab } from './components/WorkspaceTabs'
 import FloatingToolOptions from './components/FloatingToolOptions'
 import type { ToolPalettePosition } from './components/FloatingToolOptions'
 import Inspector from './components/Inspector'
 import HistoryPanel from './components/HistoryPanel'
 import CompareView from './components/CompareView'
-import CropControls from './components/CropControls'
+import CropControls, { type CropRatio } from './components/CropControls'
 import KeyDialog from './components/KeyDialog'
 import ToolRail from './components/ToolRail'
 import CanvasEditor from './editor/CanvasEditor'
+import { normalizeCrop } from './editor/crop'
 import { writeKeys } from './keys'
 import type { ApiKeys } from './keys'
 import { DEFAULT_OPTIONS, normalizeOptions } from './options'
@@ -20,7 +20,8 @@ import { DEFAULT_GEMINI_MODEL, GEMINI_MODELS, generateGemini } from './providers
 import { estimateOpenAICost } from './providers/openai-cost'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from './providers/openai-options'
 import { generateOpenAI } from './providers/openai'
-import { clearHistory, deleteHistory, exportHistory, importHistory, saveHistory } from './storage/history'
+import { exportHistory } from './storage/history'
+import type { ImageHistory } from './storage/useImageHistory'
 import type { CropRect, EditorHandle, EditorImageChange, EditorTool, HistoryItem, ImageMode, ImageOptions, ImageRequest, Provider } from './types'
 
 function downloadBlob(blob: Blob, name: string) {
@@ -52,6 +53,7 @@ type CropUndoContext = { selectedId: string | null; lastEdit: LastEdit | null; u
 export type WorkspaceSeed = { item: HistoryItem; lastEdit: LastEdit | null; unsavedCrop: Blob | null }
 export type WorkspaceMeta = Omit<WorkspaceTab, 'id'>
 export interface WorkspaceHandle {
+  editForResult: (item: HistoryItem) => WorkspaceSeed | null
   hasUnsavedWork: () => boolean
   isBusy: () => boolean
   isApplyingCrop: () => boolean
@@ -65,19 +67,11 @@ interface WorkspaceProps {
   seed: WorkspaceSeed | null
   keys: ApiKeys
   setKeys: Dispatch<SetStateAction<ApiKeys>>
-  history: HistoryItem[]
-  setHistory: Dispatch<SetStateAction<HistoryItem[]>>
-  unsaved: HistoryItem[]
-  setUnsaved: Dispatch<SetStateAction<HistoryItem[]>>
-  refreshHistory: () => Promise<void>
+  library: ImageHistory
   online: boolean
-  storageError: string
-  tabs: WorkspaceTab[]
-  activeId: string
-  onSelectTab: (id: string) => void
-  onCloseTab: (id: string) => void
+  tabStrip: ReactNode
   onNewTab: () => void
-  onOpenHistory: (seed: WorkspaceSeed) => void
+  onOpenHistory: (item: HistoryItem) => void
   onMetaChange: (id: string, meta: WorkspaceMeta) => void
   activeRequestId: string | null
   beginRequest: (id: string) => boolean
@@ -99,10 +93,11 @@ function PartialPreview({ image }: { image: Blob }) {
 }
 
 const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace({
-  id, active, view, seed, keys, setKeys, history, setHistory, unsaved, setUnsaved, refreshHistory, online, storageError,
-  tabs, activeId, onSelectTab, onCloseTab, onNewTab, onOpenHistory, onMetaChange, activeRequestId, beginRequest, endRequest,
+  id, active, view, seed, keys, setKeys, library, online, tabStrip, onNewTab, onOpenHistory,
+  onMetaChange, activeRequestId, beginRequest, endRequest,
   palettePosition, setPalettePosition, paletteCollapsed, setPaletteCollapsed,
 }, ref) {
+  const { history, unsaved, storageError, contains } = library
   const initialItem = seed?.item ?? null
   const initialProvider = initialItem?.provider ?? 'openai'
   const availableModels = initialProvider === 'openai' ? OPENAI_MODELS : GEMINI_MODELS
@@ -114,6 +109,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   const [mode, setMode] = useState<ImageMode>(initialItem ? 'edit' : 'generate')
   const [options, setOptions] = useState<ImageOptions>(() => initialItem ? normalizeOptions(initialItem.options, initialProvider, initialModel, 'edit') : DEFAULT_OPTIONS)
   const [prompt, setPrompt] = useState(initialItem?.prompt ?? '')
+  const [savedPrompt, setSavedPrompt] = useState(() => prompt.trim())
   const [customSize, setCustomSize] = useState(false)
   const [documentTitle, setDocumentTitle] = useState(initialItem ? initialItem.prompt || 'Generated image' : 'New canvas')
   const [keyDialog, setKeyDialog] = useState(false)
@@ -128,7 +124,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   const [tool, setTool] = useState<EditorTool>('hand')
   const [brushSize, setBrushSize] = useState(36)
   const [zoom, setZoom] = useState(1)
-  const [cropRatio, setCropRatio] = useState<number | null>(null)
+  const [ratioSetting, setRatioSetting] = useState<CropRatio>(null)
   const [cropValid, setCropValid] = useState(true)
   const [cropRect, setCropRect] = useState<CropRect | null>(null)
   const [imageInfo, setImageInfo] = useState<{ width: number; height: number } | null>(null)
@@ -147,6 +143,12 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   const fileInput = useRef<HTMLInputElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const requestController = useRef<AbortController | null>(null)
+  const draft = prompt.trim()
+  const hasDraft = (draft !== '' && draft !== savedPrompt) || references.length > 0
+  const cropRatio = typeof ratioSetting !== 'string' ? ratioSetting
+    : !imageInfo ? null : ratioSetting === 'original' ? imageInfo.width / imageInfo.height : imageInfo.height / imageInfo.width
+  const cropBounds = cropRect && imageInfo && cropRect.width > 0 && cropRect.height > 0
+    ? normalizeCrop(cropRect, imageInfo.width, imageInfo.height) : null
 
   const cleanError = useCallback((cause: unknown) => {
     let message = cause instanceof Error ? cause.message : 'Something went wrong.'
@@ -163,15 +165,18 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   }, [unsavedCrop])
 
   useImperativeHandle(ref, () => ({
-    hasUnsavedWork: () => !!unsavedCrop || !!editor.current?.hasEdits(),
+    editForResult: item => lastEdit?.resultIds.includes(item.id)
+      ? { item, lastEdit, unsavedCrop: lastEdit.before === unsavedCrop ? unsavedCrop : null }
+      : null,
+    hasUnsavedWork: () => hasDraft || !!unsavedCrop || !!editor.current?.hasEdits(),
     isBusy: () => busy,
     isApplyingCrop: () => cropApplying,
     cancelRequest: () => requestController.current?.abort(),
-  }), [busy, cropApplying, unsavedCrop])
+  }), [busy, cropApplying, hasDraft, lastEdit, unsavedCrop])
 
   useEffect(() => {
-    onMetaChange(id, { title: documentTitle, dirty: editorDirty || !!unsavedCrop, busy, locked: cropApplying })
-  }, [id, documentTitle, editorDirty, unsavedCrop, busy, cropApplying, onMetaChange])
+    onMetaChange(id, { title: documentTitle, dirty: hasDraft || editorDirty || !!unsavedCrop, busy, locked: cropApplying })
+  }, [id, documentTitle, hasDraft, editorDirty, unsavedCrop, busy, cropApplying, onMetaChange])
 
   useEffect(() => () => requestController.current?.abort(), [])
 
@@ -202,7 +207,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
     setComparing(false)
     if (next !== tool) setPaletteCollapsed(false)
     if (next === 'crop' && tool !== 'crop') {
-      setCropRatio(null)
+      setRatioSetting(null)
       setCropValid(true)
       setCropRect(null)
     }
@@ -224,9 +229,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
         : 'Crop applied. Export to keep your changes.')
     } else {
       const previous = cropUndo.current!
-      const selectedExists = previous.selectedId !== null &&
-        (history.some(item => item.id === previous.selectedId) || unsaved.some(item => item.id === previous.selectedId))
-      setSelectedId(selectedExists ? previous.selectedId : null)
+      setSelectedId(contains(previous.selectedId) ? previous.selectedId : null)
       setLastEdit(previous.lastEdit)
       setUnsavedCrop(previous.unsavedCrop)
       cropUndo.current = null
@@ -235,23 +238,26 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
     setImage(next)
     setComparing(false)
     setError('')
-  }, [image, selectedId, lastEdit, unsavedCrop, history, unsaved])
+  }, [image, selectedId, lastEdit, unsavedCrop, contains])
+
+  const finishCrop = useCallback(() => {
+    setTool('hand')
+    setCropRect(null)
+    viewportRef.current?.querySelector('canvas')?.focus({ preventScroll: true })
+  }, [])
 
   const applyCrop = useCallback(async () => {
-    if (!image || !cropRect || !cropValid || busy || cropApplying) return
+    if (!image || !cropBounds || !cropValid || busy || cropApplying) return
     if (unsavedCrop && image !== unsavedCrop && !window.confirm('Applying this crop will discard an unexported cropped source. Continue?')) return
     setCropApplying(true)
     try {
-      if (await editor.current?.applyCrop()) {
-        setTool('hand')
-        setCropRect(null)
-      }
+      if (await editor.current?.applyCrop()) finishCrop()
     } catch (cause) {
       setError(cleanError(cause))
     } finally {
       setCropApplying(false)
     }
-  }, [image, cropRect, cropValid, busy, cropApplying, unsavedCrop, cleanError])
+  }, [image, cropBounds, cropValid, busy, cropApplying, unsavedCrop, cleanError, finishCrop])
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -269,7 +275,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
         if (!cropShortcut) return
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && image) { event.preventDefault(); setComparing(false); editor.current?.undo(); return }
-      if (tool === 'crop' && event.key === 'Escape') { event.preventDefault(); chooseTool('hand'); return }
+      if (tool === 'crop' && event.key === 'Escape') { event.preventDefault(); finishCrop(); return }
       if (tool === 'crop' && event.key === 'Enter') {
         if (target instanceof HTMLElement && target.closest('button, a, [role="button"]')) return
         event.preventDefault(); void applyCrop(); return
@@ -281,7 +287,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
     window.addEventListener('paste', onPaste)
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('paste', onPaste); window.removeEventListener('keydown', onKey) }
-  }, [active, view, busy, cropApplying, image, keyDialog, openImage, chooseTool, tool, applyCrop])
+  }, [active, view, busy, cropApplying, image, keyDialog, openImage, chooseTool, tool, applyCrop, finishCrop])
 
   function changeProvider(next: Provider) {
     const nextModel = next === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
@@ -303,16 +309,11 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
     setError('')
   }
 
-  function selectHistory(item: HistoryItem) {
-    const preservedEdit = lastEdit?.resultIds.includes(item.id) ? lastEdit : null
-    onOpenHistory({ item, lastEdit: preservedEdit, unsavedCrop: preservedEdit?.before === unsavedCrop ? unsavedCrop : null })
-  }
-
   async function createImage() {
     if (busy || cropApplying || tool === 'crop') return
     setError('')
     setNotice('')
-    if (!prompt.trim()) { setError('Enter a prompt to continue.'); return }
+    if (!draft) { setError('Enter a prompt to continue.'); return }
     if (!keys[provider].trim()) { setError(`Add your ${provider === 'openai' ? 'OpenAI' : 'Gemini'} API key to continue.`); setKeyDialog(true); return }
     if (mode === 'generate' && !confirmDiscard('Generate a new image')) return
     if (mode === 'edit' && !image) { setError('Open an image to edit.'); return }
@@ -328,7 +329,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
       const layers = mode === 'edit' ? await editor.current?.exportLayers(provider) : null
       if (mode === 'edit' && !layers) throw new Error('The source image is still loading. Try again when it is ready.')
       const request: ImageRequest = {
-        apiKey: keys[provider], model, prompt: prompt.trim(), mode, options: { ...options },
+        apiKey: keys[provider], model, prompt: draft, mode, options: { ...options },
         images: layers ? [layers.source, ...references] : [],
         ...(layers?.mask ? { mask: layers.mask } : {}),
         ...(layers?.markup ? { markup: layers.markup } : {}),
@@ -354,26 +355,12 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
         ...(usage !== undefined && index === 0 ? { usage } : {}),
         ...(cost !== null && index === 0 ? { estimatedCostUsd: cost } : {}),
       }))
-      const saved = await Promise.allSettled(entries.map(entry => saveHistory(entry)))
-      const savedItems: HistoryItem[] = []
-      const temporaryItems: HistoryItem[] = []
-      const resultIds: string[] = []
-      saved.forEach((outcome, index) => {
-        if (outcome.status === 'fulfilled') {
-          savedItems.push(outcome.value)
-          resultIds.push(outcome.value.id)
-        } else {
-          const temporary = { ...entries[index], id: crypto.randomUUID(), createdAt: Date.now() }
-          temporaryItems.push(temporary)
-          resultIds.push(temporary.id)
-        }
-      })
-      if (savedItems.length) setHistory(previous => [...savedItems, ...previous])
-      if (temporaryItems.length) setUnsaved(previous => [...temporaryItems, ...previous])
+      const { resultIds, unsavedCount } = await library.saveResults(entries)
+      setSavedPrompt(request.prompt)
       setSelectedId(resultIds[0])
       setLastEdit(mode === 'edit' && image ? { before: image, beforeId: selectedId, beforeTitle: documentTitle, resultIds } : null)
-      try { await refreshHistory() } catch { /* Saved entries remain selectable in this session. */ }
-      if (temporaryItems.length) setError(`${temporaryItems.length} image${temporaryItems.length === 1 ? ' was' : 's were'} not saved. Select each NOT SAVED image and export it before closing this tab.`)
+      try { await library.refresh() } catch { /* Saved entries remain selectable in this session. */ }
+      if (unsavedCount) setError(`${unsavedCount} image${unsavedCount === 1 ? ' was' : 's were'} not saved. Select each NOT SAVED image and export it before closing this tab.`)
       else setNotice(cost === null ? 'Image ready and saved locally.' : `Image ready · estimated request cost $${cost.toFixed(4)} USD.`)
     } catch (cause) {
       if (controller.signal.aborted) setNotice('Request canceled. Your provider may still charge for work already started.')
@@ -389,8 +376,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   async function removeHistory(item: HistoryItem) {
     if (!window.confirm('Delete this image from local history?')) return
     try {
-      if (unsaved.some(entry => entry.id === item.id)) setUnsaved(previous => previous.filter(entry => entry.id !== item.id))
-      else { await deleteHistory(item.id); await refreshHistory() }
+      await library.remove(item.id)
       if (selectedId === item.id) setSelectedId(null)
     }
     catch (cause) { setError(cleanError(cause)) }
@@ -398,7 +384,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
 
   async function resetHistory() {
     if (!window.confirm('Delete all images from history, including unsaved images? Export anything you want to keep first.')) return
-    try { await clearHistory(); setUnsaved([]); setSelectedId(null); await refreshHistory(); setNotice('Local history cleared.') }
+    try { await library.clear(); setSelectedId(null); setNotice('Local history cleared.') }
     catch (cause) { setError(cleanError(cause)) }
   }
 
@@ -409,7 +395,7 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
   }
 
   async function restoreHistory(file: File) {
-    try { const count = await importHistory(file); await refreshHistory(); setNotice(`Imported ${count} image${count === 1 ? '' : 's'} from backup.`); setError('') }
+    try { const count = await library.restore(file); setNotice(`Imported ${count} image${count === 1 ? '' : 's'} from backup.`); setError('') }
     catch (cause) { setError(cleanError(cause)) }
   }
 
@@ -419,10 +405,8 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
     if (!confirmDiscard('Revert the edit', preserveCrop)) return
     if (!preserveCrop) setUnsavedCrop(null)
     cropUndo.current = null
-    const sourceAvailable = lastEdit.beforeId !== null &&
-      (history.some(item => item.id === lastEdit.beforeId) || unsaved.some(item => item.id === lastEdit.beforeId))
-    const resultAvailable = lastEdit.resultIds.some(id =>
-      history.some(item => item.id === id) || unsaved.some(item => item.id === id))
+    const sourceAvailable = contains(lastEdit.beforeId)
+    const resultAvailable = lastEdit.resultIds.some(contains)
     setImage(lastEdit.before)
     setDocumentTitle(lastEdit.beforeTitle)
     setImageInfo(null)
@@ -462,11 +446,18 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
       </>}
       tools={active && <ToolRail tool={tool} hasImage={!!image && !busy && !cropApplying} disabled={busy || cropApplying} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className={`canvas-stage${tool === 'crop' ? ' canvas-stage--cropping' : ''}`} onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy && !cropApplying) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
-        {active && <WorkspaceTabs tabs={tabs} activeId={activeId} onSelect={onSelectTab} onClose={onCloseTab} onNew={onNewTab} />}
+        {tabStrip}
         <div className="canvas-viewport" ref={viewportRef} role="tabpanel" id={`workspace-panel-${id}`} aria-labelledby={`workspace-tab-${id}`}>
           {image ? <div className="editor-frame" style={busy || cropApplying ? { pointerEvents: 'none' } : undefined}><CanvasEditor ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} cropRatio={cropRatio} onZoomChange={setZoom} onImageChange={handleEditorImageChange} onCropRectChange={setCropRect} onImageInfo={setImageInfo} onDirtyChange={setEditorDirty} onDropImage={busy || cropApplying ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><ImagePlus size={25} strokeWidth={1.5} /></div><h2>Start with an image</h2><p>Open an image to edit, or describe what you want to create in the prompt.</p><button type="button" className="studio-button empty-open" disabled={busy || cropApplying} onClick={openPicker}>Open an image</button><span className="empty-hint">Drop an image here or paste from clipboard</span></div>}
-          {image && !comparing && (tool === 'crop' || tool === 'mask' || tool === 'markup' || tool === 'eraser') && <FloatingToolOptions title={tool === 'crop' ? 'Crop' : activeTool.name} active={active && view === 'editor'} anchorRef={viewportRef} position={palettePosition} onPositionChange={setPalettePosition} collapsed={paletteCollapsed} onCollapsedChange={setPaletteCollapsed}>
-            {tool === 'crop' ? <><div className="crop-zoom-toolbar">{zoomControls}</div><CropControls originalRatio={imageInfo ? imageInfo.width / imageInfo.height : 1} rect={cropRect} disabled={busy || cropApplying} onRatioChange={(ratio, valid) => { setCropValid(valid); if (valid) setCropRatio(ratio) }} onApply={() => { void applyCrop() }} onCancel={() => chooseTool('hand')} /></> : <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
+          {image && !comparing && (tool === 'crop' || tool === 'mask' || tool === 'markup' || tool === 'eraser') && <FloatingToolOptions
+            title={tool === 'crop' ? 'Crop' : activeTool.name} active={active && view === 'editor'} anchorRef={viewportRef}
+            position={palettePosition} onPositionChange={setPalettePosition} collapsed={paletteCollapsed} onCollapsedChange={setPaletteCollapsed}
+            actions={tool === 'crop' && <div className="crop-zoom-toolbar">{zoomControls}</div>}
+          >
+            {tool === 'crop' ? <CropControls rect={cropBounds} disabled={busy || cropApplying}
+              onRatioChange={(ratio, valid) => { setCropValid(valid); if (valid) setRatioSetting(ratio) }}
+              onApply={() => { void applyCrop() }} onCancel={finishCrop} />
+              : <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
           </FloatingToolOptions>}
           {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
           {partial && <PartialPreview image={partial} />}
@@ -478,12 +469,12 @@ const Workspace = forwardRef<WorkspaceHandle, WorkspaceProps>(function Workspace
         </div>
       </div>}
       inspector={active && <Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} requestBusyElsewhere={!!activeRequestId && activeRequestId !== id} cropApplying={cropApplying} cropActive={tool === 'crop'} customSize={customSize} error={visibleError} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onCustomSizeChange={setCustomSize} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} />}
-      library={active && <>
+      library={active && view === 'library' && <>
         {(visibleError || notice) && <div className="library-messages">
           {visibleError && <p role="alert" className="error-message">{visibleError}</p>}
           {notice && <p role="status" className="notice-message">{notice}</p>}
         </div>}
-        <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={cropApplying} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
+        <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={cropApplying} onSelect={onOpenHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
       </>}
       status={active && <>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{view === 'editor' && <><span className="status-separator" /><span className="status-tool-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Compare · Drag the divider to compare before and after' : `${activeTool.name} · ${activeTool.hint}`}</span></>}{unsavedCrop && <><span className="status-separator" /><span>{image === unsavedCrop ? 'Crop not exported' : 'Cropped source not exported'}</span></>}</>}
     />

@@ -13,10 +13,11 @@ interface FloatingToolOptionsProps {
   onPositionChange: (position: ToolPalettePosition) => void
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
+  actions?: ReactNode
   children: ReactNode
 }
 
-export default function FloatingToolOptions({ title, active, anchorRef, position, onPositionChange, collapsed, onCollapsedChange, children }: FloatingToolOptionsProps) {
+export default function FloatingToolOptions({ title, active, anchorRef, position, onPositionChange, collapsed, onCollapsedChange, actions, children }: FloatingToolOptionsProps) {
   const panelRef = useRef<HTMLElement>(null)
   const dragRef = useRef<{ pointerId: number; x: number; y: number; origin: ToolPalettePosition } | null>(null)
   const currentPosition = useRef(position)
@@ -116,6 +117,7 @@ export default function FloatingToolOptions({ title, active, anchorRef, position
     <div className="floating-tool-options__header">
       <button className="floating-tool-options__handle" type="button" aria-label="Move tool options" title="Move tool options (arrow keys to move)" onPointerDown={startDrag} onPointerMove={drag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} onKeyDown={moveWithKeyboard}><GripHorizontal size={18} aria-hidden="true" /></button>
       <span className="floating-tool-options__title">{title}</span>
+      {!collapsed && actions}
       <button className="floating-tool-options__toggle" type="button" aria-label={collapsed ? 'Expand tool options' : 'Collapse tool options'} aria-expanded={!collapsed} onClick={() => onCollapsedChange(!collapsed)}>{collapsed ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronUp size={16} aria-hidden="true" />}</button>
     </div>
     <div className="floating-tool-options__content" hidden={collapsed}>{children}</div>

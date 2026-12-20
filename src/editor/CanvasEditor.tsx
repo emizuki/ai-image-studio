@@ -6,7 +6,13 @@ import type { Stroke } from './masks'
 import { fitCrop, makeCrop, moveCrop, normalizeCrop, resizeCrop, zoomPanAt } from './crop'
 import type { CropHandle } from './crop'
 
-type DocumentLayers = { source: Blob; image: HTMLImageElement; mask: HTMLCanvasElement; markup: HTMLCanvasElement; origin: { x: number; y: number } }
+type DocumentLayers = {
+  source: Blob
+  image: HTMLImageElement
+  mask?: HTMLCanvasElement
+  markup?: HTMLCanvasElement
+  origin: { x: number; y: number }
+}
 type CropDrag = { kind: 'draw' | 'move' | CropHandle; start: { x: number; y: number }; rect: CropRect }
 type ActivePointer = { id: number; x: number; y: number; stroke?: Stroke; crop?: CropDrag }
 const handles: CropHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
@@ -16,6 +22,20 @@ function handlePoint(rect: CropRect, handle: CropHandle) {
     x: rect.x + (handle.includes('w') ? 0 : handle.includes('e') ? rect.width : rect.width / 2),
     y: rect.y + (handle.includes('n') ? 0 : handle.includes('s') ? rect.height : rect.height / 2),
   }
+}
+
+function nearestHandle(rect: CropRect, point: { x: number; y: number }, radius: number) {
+  let nearest: CropHandle | undefined
+  let limit = radius * radius
+  for (const handle of handles) {
+    const p = handlePoint(rect, handle)
+    const distance = (p.x - point.x) ** 2 + (p.y - point.y) ** 2
+    if (distance <= limit) {
+      nearest = handle
+      limit = distance
+    }
+  }
+  return nearest
 }
 
 function loadImage(blob: Blob): Promise<HTMLImageElement> {
@@ -50,9 +70,20 @@ function encode(canvas: HTMLCanvasElement, type = 'image/png', quality?: number)
   }, type, quality))
 }
 
+function cropLayer(input: HTMLCanvasElement | undefined, bounds: CropRect) {
+  if (!input) return
+  const { x, y, width, height } = bounds
+  const target = layer(width, height)
+  context(target).drawImage(input, x, y, width, height, 0, 0, width, height)
+  return target
+}
+
 function drawSegment(current: DocumentLayers, stroke: Stroke, from: Stroke['points'][number], to: Stroke['points'][number]) {
-  const targets = stroke.tool === 'eraser' ? [current.mask, current.markup] : [stroke.tool === 'mask' ? current.mask : current.markup]
+  const targets = stroke.tool === 'eraser'
+    ? [current.mask, current.markup]
+    : [current[stroke.tool] ??= layer(current.image.naturalWidth, current.image.naturalHeight)]
   for (const target of targets) {
+    if (!target) continue
     const ctx = context(target)
     ctx.save()
     ctx.translate(-current.origin.x, -current.origin.y)
@@ -189,10 +220,12 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     ctx.fillStyle = checkerboard.current
     ctx.fillRect(0, 0, current.image.naturalWidth, current.image.naturalHeight)
     ctx.drawImage(current.image, 0, 0)
-    ctx.globalAlpha = 0.5
-    ctx.drawImage(current.mask, 0, 0)
-    ctx.globalAlpha = 1
-    ctx.drawImage(current.markup, 0, 0)
+    if (current.mask) {
+      ctx.globalAlpha = 0.5
+      ctx.drawImage(current.mask, 0, 0)
+      ctx.globalAlpha = 1
+    }
+    if (current.markup) ctx.drawImage(current.markup, 0, 0)
     ctx.restore()
     const crop = cropRect.current
     if (toolRef.current === 'crop' && crop) {
@@ -271,7 +304,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       if (disposed) return
       try {
         if (!loaded.naturalWidth || !loaded.naturalHeight) throw new Error('The image has no dimensions.')
-        doc.current = { source: image, image: loaded, mask: layer(loaded.naturalWidth, loaded.naturalHeight), markup: layer(loaded.naturalWidth, loaded.naturalHeight), origin: { x: 0, y: 0 } }
+        doc.current = { source: image, image: loaded, origin: { x: 0, y: 0 } }
         if (toolRef.current === 'crop') {
           cropRect.current = fitCrop(loaded.naturalWidth, loaded.naturalHeight, cropRatioRef.current)
           cropCallback.current(cropRect.current)
@@ -288,12 +321,17 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
   const cropRatioRef = useRef(cropRatio)
   cropRatioRef.current = cropRatio
 
- const replay = useCallback(() => {
+  const replay = useCallback(() => {
     const current = doc.current
     if (!current) return
-    context(current.mask).clearRect(0, 0, current.mask.width, current.mask.height)
-    context(current.markup).clearRect(0, 0, current.markup.width, current.markup.height)
-    for (const stroke of history.current.visible()) {
+    const strokes = history.current.visible()
+    for (const tool of ['mask', 'markup'] as const) {
+      const canvas = current[tool]
+      if (!canvas) continue
+      if (strokes.some(stroke => stroke.tool === tool)) context(canvas).clearRect(0, 0, canvas.width, canvas.height)
+      else current[tool] = undefined
+    }
+    for (const stroke of strokes) {
       const first = stroke.points[0]
       if (!first) continue
       drawSegment(current, stroke, first, first)
@@ -327,16 +365,10 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       if (errorRef.current) throw new Error(errorRef.current)
       const current = doc.current
       if (!current) return null
-      const { width, height } = current.mask
-      if (provider === 'openai') {
-        validateOpenAIMarkupSize(width, height, () => {
-          const mayContainMarkup = active.current?.stroke?.tool === 'markup' ||
-            history.current.visible().some(stroke => stroke.tool === 'markup')
-          return mayContainMarkup && canvasHasPixels(current.markup)
-        })
-      }
-      const maskData = context(current.mask).getImageData(0, 0, width, height)
-      const markupData = context(current.markup).getImageData(0, 0, width, height)
+      const { naturalWidth: width, naturalHeight: height } = current.image
+      const markup = current.markup && canvasHasPixels(current.markup) ? current.markup : null
+      if (provider === 'openai') validateOpenAIMarkupSize(width, height, () => !!markup)
+      const maskData = current.mask && context(current.mask).getImageData(0, 0, width, height)
       const sourceType = current.source.type.toLowerCase().split(';')[0]
       let cachedSource: HTMLCanvasElement | undefined
       if (sourceType === 'image/gif') {
@@ -353,7 +385,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         }
         return cachedSource
       }
-      const paintedMask = hasPixels(maskData.data)
+      const paintedMask = maskData && hasPixels(maskData.data)
       if (provider === 'gemini' && paintedMask) {
         validateGeminiMaskSource(width, height)
         if (sourceType !== 'image/jpeg') {
@@ -374,11 +406,11 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         ctx.putImageData(converted, 0, 0)
         result.mask = await encode(output)
       }
-      if (hasPixels(markupData.data)) {
-        if (provider === 'openai') result.markup = await encode(current.markup)
+      if (markup) {
+        if (provider === 'openai') result.markup = await encode(markup)
         else {
           const composite = sourceCanvas()
-          context(composite).drawImage(current.markup, 0, 0)
+          context(composite).drawImage(markup, 0, 0)
           result.markedImage = sourceType === 'image/jpeg'
             ? await encode(composite, 'image/jpeg', 0.95)
             : await encode(composite)
@@ -431,8 +463,6 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       const sourceProp = imageProp.current
       try {
         const source = layer(bounds.width, bounds.height)
-        const mask = layer(bounds.width, bounds.height)
-        const markup = layer(bounds.width, bounds.height)
         const originalType = current.source.type.toLowerCase().split(';')[0]
         if (originalType === 'image/gif') {
           const firstFrame = await createImageBitmap(current.source)
@@ -442,9 +472,6 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
           } finally { firstFrame.close() }
         } else {
           context(source).drawImage(current.image, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
-        }
-        for (const [target, input] of [[mask, current.mask], [markup, current.markup]] as const) {
-          context(target).drawImage(input, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
         }
         const type = ['image/png', 'image/jpeg', 'image/webp'].includes(originalType) ? originalType : 'image/png'
         let blob: Blob
@@ -461,7 +488,8 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         const loaded = await loadImage(blob)
         if (doc.current !== current || revision.current !== version || imageProp.current !== sourceProp) return false
         const next: DocumentLayers = {
-          source: blob, image: loaded, mask, markup,
+          source: blob, image: loaded,
+          mask: cropLayer(current.mask, bounds), markup: cropLayer(current.markup, bounds),
           origin: { x: current.origin.x + bounds.x, y: current.origin.y + bounds.y },
         }
         const previousPan = pan.current
@@ -540,10 +568,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
         const selection = cropRect.current
         if (!selection) return
         const point = imagePoint(x, y, t)
-        const handle = handles.find(candidate => {
-          const p = handlePoint(selection, candidate)
-          return Math.hypot((p.x - point.x) * t.scale, (p.y - point.y) * t.scale) <= (event.pointerType === 'touch' ? 18 : 10)
-        })
+        const handle = nearestHandle(selection, point, (event.pointerType === 'touch' ? 18 : 10) / t.scale)
         const current = doc.current
         const full = selection.x === 0 && selection.y === 0 &&
           selection.width === current.image.naturalWidth && selection.height === current.image.naturalHeight

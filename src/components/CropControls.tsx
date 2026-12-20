@@ -3,11 +3,12 @@ import { ArrowLeftRight } from 'lucide-react'
 import type { CropRect } from '../types'
 import '../styles/crop.css'
 
+export type CropRatio = number | 'original' | 'swapped-original' | null
+
 interface CropControlsProps {
-  originalRatio: number
   rect: CropRect | null
   disabled: boolean
-  onRatioChange: (ratio: number | null, valid: boolean) => void
+  onRatioChange: (ratio: CropRatio, valid: boolean) => void
   onApply: () => void
   onCancel: () => void
 }
@@ -29,7 +30,7 @@ function customRatio(width: string, height: string): number | null {
   return width.trim() && height.trim() && w > 0 && h > 0 && Number.isFinite(ratio) && ratio > 0 ? ratio : null
 }
 
-export default function CropControls({ originalRatio, rect, disabled, onRatioChange, onApply, onCancel }: CropControlsProps) {
+export default function CropControls({ rect, disabled, onRatioChange, onApply, onCancel }: CropControlsProps) {
   const ratioId = useId()
   const [preset, setPreset] = useState<RatioPreset>('free')
   const [swapped, setSwapped] = useState(false)
@@ -43,7 +44,7 @@ export default function CropControls({ originalRatio, rect, disabled, onRatioCha
     setSwapped(false)
     if (next === 'free') onRatioChange(null, true)
     else if (next === 'custom') onRatioChange(ratio, ratio !== null)
-    else onRatioChange(next === 'original' ? originalRatio : presetRatios[next], true)
+    else onRatioChange(next === 'original' ? 'original' : presetRatios[next], true)
   }
 
   function updateCustom(nextWidth: string, nextHeight: string) {
@@ -57,8 +58,8 @@ export default function CropControls({ originalRatio, rect, disabled, onRatioCha
     if (preset === 'custom') {
       updateCustom(height, width)
     } else if (preset !== 'free') {
-      const base = preset === 'original' ? originalRatio : presetRatios[preset]
-      onRatioChange(swapped ? base : 1 / base, true)
+      if (preset === 'original') onRatioChange(swapped ? 'original' : 'swapped-original', true)
+      else onRatioChange(swapped ? presetRatios[preset] : 1 / presetRatios[preset], true)
       setSwapped(!swapped)
     }
   }
@@ -81,7 +82,7 @@ export default function CropControls({ originalRatio, rect, disabled, onRatioCha
       <input className="studio-input crop-ratio-input" type="number" min="0" step="any" aria-label="Crop ratio height" aria-invalid={!valid} value={height} disabled={disabled} onChange={(event) => updateCustom(width, event.target.value)} />
     </div>}
     <button className="studio-icon-button crop-swap" type="button" aria-label="Swap orientation" title="Swap orientation" disabled={disabled || preset === 'free'} onClick={swapOrientation}><ArrowLeftRight size={16} /></button>
-    <span className="crop-dimensions" aria-live="polite">{rect ? `${Math.round(rect.width)} × ${Math.round(rect.height)} px` : 'No selection'}</span>
+    <span className="crop-dimensions" aria-live="polite">{rect ? `${rect.width} × ${rect.height} px` : 'No selection'}</span>
     <button className="studio-button studio-button--primary crop-action" type="button" disabled={disabled || !valid || !rect} onClick={onApply}>Apply crop</button>
     <button className="studio-button crop-action" type="button" disabled={disabled} onClick={onCancel}>Cancel crop</button>
   </div>

@@ -3,9 +3,9 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 import Workspace from './Workspace'
 import type { WorkspaceHandle, WorkspaceMeta, WorkspaceSeed } from './Workspace'
 import type { ToolPalettePosition } from './components/FloatingToolOptions'
-import type { WorkspaceTab } from './components/WorkspaceTabs'
+import WorkspaceTabs, { type WorkspaceTab } from './components/WorkspaceTabs'
 import { readKeys } from './keys'
-import { listHistory } from './storage/history'
+import { useImageHistory } from './storage/useImageHistory'
 import type { HistoryItem } from './types'
 import './App.css'
 
@@ -29,10 +29,10 @@ export default function App() {
   const [activeId, setActiveId] = useState(() => sessions[0].id)
   const [view, setView] = useState<'editor' | 'library'>(() => window.location.hash === '#library' ? 'library' : 'editor')
   const [keys, setKeys] = useState(readKeys)
-  const [history, setHistory] = useState<HistoryItem[]>([])
-  const [unsaved, setUnsaved] = useState<HistoryItem[]>([])
+  const library = useImageHistory()
+  const { unsaved } = library
   const [online, setOnline] = useState(navigator.onLine)
-  const [storageError, setStorageError] = useState('')
+  const tabScroll = useRef(0)
   const [palettePosition, setPalettePosition] = useState<ToolPalettePosition | null>(null)
   const [paletteCollapsed, setPaletteCollapsed] = useState(false)
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
@@ -40,11 +40,6 @@ export default function App() {
   const workspaceRefs = useRef(new Map<string, WorkspaceHandle>())
   const focusActiveTab = useRef(false)
   const { needRefresh: [needRefresh, setNeedRefresh], updateServiceWorker } = useRegisterSW()
-
-  const refreshHistory = useCallback(async () => {
-    setHistory(await listHistory())
-    setStorageError('')
-  }, [])
 
   const beginRequest = useCallback((id: string) => {
     if (requestOwner.current) return false
@@ -86,6 +81,15 @@ export default function App() {
     showEditor()
   }, [showEditor])
 
+  const openHistory = useCallback((item: HistoryItem) => {
+    // Originals stay in their open workspaces, not in persistent history.
+    for (const workspace of workspaceRefs.current.values()) {
+      const seed = workspace.editForResult(item)
+      if (seed) return openWorkspace(seed)
+    }
+    openWorkspace({ item, lastEdit: null, unsavedCrop: null })
+  }, [openWorkspace])
+
   const selectTab = useCallback((id: string) => {
     if (id === activeId) return
     focusActiveTab.current = true
@@ -98,11 +102,9 @@ export default function App() {
     const busy = !!workspace?.isBusy() || requestOwner.current === id
     const dirty = !!workspace?.hasUnsavedWork()
     if (busy || dirty) {
-      const message = busy && dirty
-        ? 'Cancel the active request and discard this workspace’s brush strokes or unexported crop? Your provider may still charge for work already started.'
-        : busy
-          ? 'Cancel the active request and close this workspace? Your provider may still charge for work already started.'
-          : 'Close this workspace and discard its brush strokes or unexported crop?'
+      const action = busy ? 'Cancel the active request and close this workspace' : 'Close this workspace'
+      const discard = dirty ? ' and discard unsaved work (prompt, references, brush strokes or unexported crop)' : ''
+      const message = `${action}${discard}?${busy ? ' Your provider may still charge for work already started.' : ''}`
       if (!window.confirm(message)) return
     }
     if (busy) workspace?.cancelRequest()
@@ -138,10 +140,6 @@ export default function App() {
   }, [activeId, view])
 
   useEffect(() => {
-    let active = true
-    listHistory().then(items => { if (active) setHistory(items) }).catch(() => {
-      if (active) setStorageError('Local history is unavailable. Your browser may be blocking site storage.')
-    })
     const updateView = () => setView(window.location.hash === '#library' ? 'library' : 'editor')
     const updateOnline = () => setOnline(navigator.onLine)
     const preventFileNavigation = (event: DragEvent) => {
@@ -153,7 +151,6 @@ export default function App() {
     window.addEventListener('dragover', preventFileNavigation)
     window.addEventListener('drop', preventFileNavigation)
     return () => {
-      active = false
       window.removeEventListener('hashchange', updateView)
       window.removeEventListener('online', updateOnline)
       window.removeEventListener('offline', updateOnline)
@@ -175,10 +172,10 @@ export default function App() {
       key={session.id}
       ref={workspace => { if (workspace) workspaceRefs.current.set(session.id, workspace); else workspaceRefs.current.delete(session.id) }}
       id={session.id} active={session.id === activeId} view={view} seed={session.seed}
-      keys={keys} setKeys={setKeys} history={history} setHistory={setHistory} unsaved={unsaved} setUnsaved={setUnsaved}
-      refreshHistory={refreshHistory} online={online} storageError={storageError}
-      tabs={tabs} activeId={activeId} onSelectTab={selectTab} onCloseTab={closeTab} onNewTab={() => openWorkspace()}
-      onOpenHistory={openWorkspace} onMetaChange={updateMeta} activeRequestId={activeRequestId} beginRequest={beginRequest} endRequest={endRequest}
+      keys={keys} setKeys={setKeys} library={library} online={online}
+      tabStrip={session.id === activeId && <WorkspaceTabs tabs={tabs} activeId={activeId} scrollPosition={tabScroll} onSelect={selectTab} onClose={closeTab} onNew={() => openWorkspace()} />}
+      onNewTab={() => openWorkspace()} onOpenHistory={openHistory} onMetaChange={updateMeta}
+      activeRequestId={activeRequestId} beginRequest={beginRequest} endRequest={endRequest}
       palettePosition={palettePosition} setPalettePosition={setPalettePosition} paletteCollapsed={paletteCollapsed} setPaletteCollapsed={setPaletteCollapsed}
     />)}
     {needRefresh && <div className="update-banner" role="status"><span>A new version is ready.</span><button type="button" className="studio-button" onClick={() => {
@@ -186,7 +183,7 @@ export default function App() {
       updateServiceWorker(true).catch(cause => {
         let message = cause instanceof Error ? cause.message : 'Something went wrong.'
         for (const key of Object.values(keys)) if (key) message = message.split(key).join('[redacted]')
-        setStorageError(message)
+        library.setStorageError(message)
       })
     }}>Update</button><button type="button" className="studio-icon-button" aria-label="Dismiss update" onClick={() => setNeedRefresh(false)}>×</button></div>}
   </>

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, RefObject } from 'react'
 import { LoaderCircle, Plus, X } from 'lucide-react'
 import '../styles/workspace-tabs.css'
 
@@ -14,15 +14,23 @@ export type WorkspaceTab = {
 interface WorkspaceTabsProps {
   tabs: WorkspaceTab[]
   activeId: string
+  scrollPosition: RefObject<number>
   onSelect: (id: string) => void
   onClose: (id: string) => void
   onNew: () => void
 }
 
-export default function WorkspaceTabs({ tabs, activeId, onSelect, onClose, onNew }: WorkspaceTabsProps) {
+export default function WorkspaceTabs({ tabs, activeId, scrollPosition, onSelect, onClose, onNew }: WorkspaceTabsProps) {
+  const listRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef(new Map<string, HTMLButtonElement>())
   const newRef = useRef<HTMLButtonElement>(null)
   const pendingClose = useRef<{ id: string; index: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const list = listRef.current!
+    list.scrollLeft = scrollPosition.current
+    return () => { scrollPosition.current = list.scrollLeft }
+  }, [scrollPosition])
 
   useLayoutEffect(() => {
     const pending = pendingClose.current
@@ -52,7 +60,7 @@ export default function WorkspaceTabs({ tabs, activeId, onSelect, onClose, onNew
 
   return (
     <div className="workspace-tabs-bar">
-      <div className="workspace-tabs-list" role="tablist" aria-label="Open workspaces">
+      <div ref={listRef} className="workspace-tabs-list" role="tablist" aria-label="Open workspaces">
         {tabs.map((tab, index) => (
           <div className="workspace-tab-item" role="presentation" key={tab.id}>
             <button

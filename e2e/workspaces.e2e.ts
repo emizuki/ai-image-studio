@@ -113,6 +113,24 @@ test('provider settings stay per workspace while API keys are shared', async ({ 
   await expect(prompt).toHaveValue('OpenAI workspace')
 })
 
+test('switching between visible tabs keeps the overflow strip in place', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 720 })
+  await blockExternalTraffic(page)
+  await page.goto('/')
+  const list = page.getByRole('tablist')
+  for (let index = 0; index < 8; index++) await page.getByRole('button', { name: 'New workspace' }).click()
+  const left = () => list.evaluate(element => element.scrollLeft)
+  const before = await left()
+  expect(before).toBeGreaterThan(0)
+  const previous = list.getByRole('tab').nth(7)
+  await previous.click()
+  await expect(previous).toBeFocused()
+  expect(await left()).toBe(before)
+  await previous.press('ArrowRight')
+  await expect(list.getByRole('tab').last()).toBeFocused()
+  expect(await left()).toBe(before)
+})
+
 test('zoom remains independent between workspaces', async ({ page }) => {
   await blockExternalTraffic(page)
   await page.goto('/')
