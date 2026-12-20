@@ -50,6 +50,7 @@ function PartialPreview({ image }: { image: Blob }) {
 }
 
 export default function App() {
+  const [view, setView] = useState<'editor' | 'library'>(() => window.location.hash === '#library' ? 'library' : 'editor')
   const [provider, setProvider] = useState<Provider>('openai')
   const [model, setModel] = useState(DEFAULT_OPENAI_MODEL)
   const [mode, setMode] = useState<ImageMode>('generate')
@@ -87,6 +88,12 @@ export default function App() {
 
   const refreshHistory = useCallback(async () => {
     setHistory(await listHistory())
+  }, [])
+
+  useEffect(() => {
+    const updateView = () => setView(window.location.hash === '#library' ? 'library' : 'editor')
+    window.addEventListener('hashchange', updateView)
+    return () => window.removeEventListener('hashchange', updateView)
   }, [])
 
   useEffect(() => {
@@ -152,6 +159,7 @@ export default function App() {
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
+      if (view !== 'editor') return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       const file = Array.from(event.clipboardData?.files || []).find(item => item.type.startsWith('image/'))
@@ -159,7 +167,7 @@ export default function App() {
     }
     const onKey = (event: KeyboardEvent) => {
       const target = event.target
-      if (busy || keyDialog || (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))) return
+      if (view !== 'editor' || busy || keyDialog || (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))) return
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && image) { event.preventDefault(); setComparing(false); editor.current?.undo(); return }
       if (!image || event.metaKey || event.ctrlKey || event.altKey) return
       const next = ({ h: 'hand', b: 'mask', m: 'markup', e: 'eraser' } as const)[event.key.toLowerCase() as 'h' | 'b' | 'm' | 'e']
@@ -168,7 +176,7 @@ export default function App() {
     window.addEventListener('paste', onPaste)
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('paste', onPaste); window.removeEventListener('keydown', onKey) }
-  }, [busy, image, keyDialog, openImage, chooseTool])
+  }, [view, busy, image, keyDialog, openImage, chooseTool])
 
   function changeProvider(next: Provider) {
     const nextModel = next === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
@@ -216,6 +224,7 @@ export default function App() {
       item.estimatedCostUsd === undefined ? '' : `Original request estimated cost: $${item.estimatedCostUsd.toFixed(4)} USD.`,
     ]
     setNotice(messages.filter(Boolean).join(' '))
+    window.location.hash = '#editor'
   }
 
   async function createImage() {
@@ -338,6 +347,7 @@ export default function App() {
     setImage(null); setLastEdit(null); setComparing(false); setSelectedId(null); setPrompt(''); setReferences([]); setMode('generate')
     setOptions(previous => normalizeOptions(previous, provider, model, 'generate'))
     setTool('hand'); setZoom(1); setImageInfo(null); setError(''); setNotice('')
+    if (view === 'library') window.location.hash = '#editor'
   }
 
   const openPicker = () => fileInput.current?.click()
@@ -347,7 +357,20 @@ export default function App() {
   return <>
     <input ref={fileInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; if (file) openImage(file); event.currentTarget.value = '' }} />
     <WorkspaceShell
-      actions={<><span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span><button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button><button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button><button type="button" className="studio-button header-button" title="Export the current image without mask or markup" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button></>}
+      view={view}
+      actions={<>
+        <nav className="workspace-view-nav" aria-label="Workspace views">
+          <a href="#editor" aria-current={view === 'editor' ? 'page' : undefined}>Editor</a>
+          <a href="#library" aria-label="Library" aria-current={view === 'library' ? 'page' : undefined}>Library <span aria-hidden="true">{unsaved.length + history.length}</span></a>
+        </nav>
+        <div className="workspace-header-actions">
+          {view === 'library' && busy && <span className="header-progress" role="status">Creating image…</span>}
+          <span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span>
+          <button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button>
+          <button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button>
+          <button type="button" className="studio-button header-button" title="Export the current image without mask or markup" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button>
+        </div>
+      </>}
       tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
         <div className="tool-options" role="group" aria-label="Tool options">
@@ -373,7 +396,14 @@ export default function App() {
           </>}</div>
         </div>
       </div>}
-      inspector={<><Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} /><HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} /></>}
+      inspector={<Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} />}
+      library={<>
+        {(error || notice) && <div className="library-messages">
+          {error && <p role="alert" className="error-message">{error}</p>}
+          {notice && <p role="status" className="notice-message">{notice}</p>}
+        </div>}
+        <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
+      </>}
       status={<><span className="status-dot" /> <span>{online ? 'Online' : 'Offline · local history available'}</span><span className="status-separator" /> <span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}<span className="status-spacer" /><span>LOCAL HISTORY · DIRECT API</span></>}
     />
     {keyDialog && <KeyDialog initialKeys={keys} onClose={() => setKeyDialog(false)} onSave={next => { writeKeys(next); setKeys(next); setError('') }} />}

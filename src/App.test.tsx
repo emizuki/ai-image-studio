@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { DEFAULT_OPTIONS } from './options'
@@ -37,6 +37,7 @@ const imageResponse = {
 }
 
 beforeEach(async () => {
+  window.history.replaceState(null, '', '/')
   vi.unstubAllGlobals()
   const nativeBlob = await new Response('').blob()
   vi.stubGlobal('Blob', nativeBlob.constructor)
@@ -48,6 +49,16 @@ beforeEach(async () => {
   localStorage.clear()
   await clearHistory()
 })
+
+async function openLibrary(user: UserEvent) {
+  await user.click(screen.getByRole('link', { name: 'Library' }))
+  await screen.findByRole('main', { name: 'Recent creations' })
+}
+
+async function openEditor(user: UserEvent) {
+  await user.click(screen.getByRole('link', { name: 'Editor' }))
+  await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
+}
 
 describe('image studio workflow', () => {
   it('prevents file drops outside the canvas from navigating away', () => {
@@ -89,6 +100,7 @@ describe('image studio workflow', () => {
     await user.selectOptions(screen.getByLabelText(/^size$/i), screen.getByRole('option', { name: label }))
     await user.type(screen.getByLabelText(/^prompt$/i), 'Test resolution')
     await user.click(screen.getByRole('button', { name: /generate image/i }))
+    await openLibrary(user)
     await screen.findByRole('button', { name: 'Open history image: Test resolution' })
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ size })
   })
@@ -120,7 +132,9 @@ describe('image studio workflow', () => {
       image: new Blob(['old-image'], { type: 'image/png' }), options: { ...DEFAULT_OPTIONS },
     })
     render(<App />)
+    await openLibrary(user)
     await user.click(await screen.findByRole('button', { name: 'Open history image: Older creation' }))
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByLabelText(/^model$/i)).toHaveValue(currentModel)
     expect(screen.getByRole('status')).toHaveTextContent('Original model is unavailable; the provider default is selected.')
     expect(screen.getByText('Image ready on canvas')).toBeInTheDocument()
@@ -134,19 +148,28 @@ describe('image studio workflow', () => {
       image: new Blob(['image'], { type: 'image/png' }), options: { ...DEFAULT_OPTIONS },
     })
     render(<App />)
+    await openLibrary(user)
     const historyItem = await screen.findByRole('button', { name: 'Open history image: Saved image' })
     await user.click(historyItem)
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Draw stroke' }))
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await openLibrary(user)
     await user.click(historyItem)
+    expect(screen.getByRole('main', { name: 'Recent creations' })).toBeInTheDocument()
+    await openEditor(user)
     expect(screen.getByText('Stroke on canvas')).toBeInTheDocument()
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
+    await openLibrary(user)
     await user.click(historyItem)
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('Stroke on canvas')).not.toBeInTheDocument()
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
+    await openLibrary(user)
     await user.click(historyItem)
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByText('640 × 480 px')).toBeInTheDocument()
   })
 
@@ -165,9 +188,11 @@ describe('image studio workflow', () => {
     await user.click(screen.getByRole('button', { name: /generate image/i }))
 
     expect(await screen.findByText('Image ready on canvas')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Open history image: A red teapot on a wooden table' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
-    expect(await screen.findByRole('status')).toHaveTextContent('estimated request cost $0.0007 USD')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('estimated request cost $0.0007 USD'))
+    await openLibrary(user)
+    expect(await screen.findByRole('button', { name: 'Open history image: A red teapot on a wooden table' })).toBeInTheDocument()
+    await openEditor(user)
     editorState.dirty = true
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     await user.click(screen.getByRole('button', { name: 'New' }))
@@ -206,7 +231,9 @@ describe('image studio workflow', () => {
     await user.upload(view.container.querySelector('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!, new File([bytes], 'source.png', { type: 'image/png' }))
     await user.type(screen.getByLabelText(/^prompt$/i), 'Check the masked result')
     await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await openLibrary(user)
     await screen.findByRole('button', { name: 'Open history image: Check the masked result' })
+    await openEditor(user)
 
     vi.mocked(URL.createObjectURL).mockClear()
     await user.click(await screen.findByRole('button', { name: /compare before and after/i }))
@@ -238,8 +265,9 @@ describe('image studio workflow', () => {
     await user.click(screen.getByRole('button', { name: /revert edit/i }))
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(screen.getByTestId('canvas-image-size')).toHaveTextContent(String(source.size))
-    expect(screen.getByRole('button', { name: 'Open history image: Change the lamp' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
+    await openLibrary(user)
+    expect(screen.getByRole('button', { name: 'Open history image: Change the lamp' })).toBeInTheDocument()
   })
 
   it('reverts only the most recent successful edit and keeps it available after a failed request', async () => {
@@ -257,18 +285,23 @@ describe('image studio workflow', () => {
     await user.upload(view.container.querySelector('input[accept="image/png,image/jpeg,image/webp"]:not([multiple])')!, source)
     await user.type(screen.getByLabelText(/^prompt$/i), 'First edit')
     await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await openLibrary(user)
     await screen.findByRole('button', { name: 'Open history image: First edit' })
+    await openEditor(user)
     await waitFor(() => expect(screen.getByRole('button', { name: /apply edit/i })).toBeEnabled())
     await user.clear(screen.getByLabelText(/^prompt$/i))
     await user.type(screen.getByLabelText(/^prompt$/i), 'Second edit')
     await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await openLibrary(user)
     await screen.findByRole('button', { name: 'Open history image: Second edit' })
+    await openEditor(user)
     await waitFor(() => expect(screen.getByRole('button', { name: /apply edit/i })).toBeEnabled())
     expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('20')
     await user.click(screen.getByRole('button', { name: /apply edit/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Request failed')
     await user.click(screen.getByRole('button', { name: /revert edit/i }))
     expect(screen.getByTestId('canvas-image-size')).toHaveTextContent('12')
+    await openLibrary(user)
     expect(screen.getByRole('button', { name: 'Open history image: First edit' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Open history image: Second edit' })).toBeInTheDocument()
   })
@@ -288,9 +321,11 @@ describe('image studio workflow', () => {
     await user.clear(screen.getByLabelText(/^images$/i))
     await user.type(screen.getByLabelText(/^images$/i), '2')
     await user.click(screen.getByRole('button', { name: /apply edit/i }))
+    await openLibrary(user)
     const results = await screen.findAllByRole('button', { name: 'Open history image: Two edits' })
     expect(results).toHaveLength(2)
     await user.click(results[1])
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'Recent creations' })).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: /compare before and after/i })).toBeEnabled()
     await user.upload(input, new File(['unrelated'], 'other.png', { type: 'image/png' }))
     expect(screen.queryByRole('button', { name: /compare before and after/i })).not.toBeInTheDocument()
@@ -309,6 +344,7 @@ describe('image studio workflow', () => {
     await user.selectOptions(screen.getByLabelText(/^provider$/i), 'gemini')
     await user.type(screen.getByLabelText(/^prompt$/i), 'A glass observatory')
     await user.click(screen.getByRole('button', { name: /generate image/i }))
+    await openLibrary(user)
     expect(await screen.findByRole('button', { name: 'Open history image: A glass observatory' })).toBeInTheDocument()
     expect(fetchMock.mock.calls[0][0]).toMatch(/^https:\/\/generativelanguage\.googleapis\.com\//)
     expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe('test-gemini-key')
@@ -328,8 +364,9 @@ describe('image studio workflow', () => {
     await user.clear(screen.getByLabelText(/^images$/i))
     await user.type(screen.getByLabelText(/^images$/i), '2')
     await user.click(screen.getByRole('button', { name: /generate image/i }))
-    expect(await screen.findAllByRole('button', { name: 'Open history image: Two saved outputs' })).toHaveLength(2)
     expect(await screen.findByRole('alert')).toHaveTextContent(/not saved/i)
+    await openLibrary(user)
+    expect(await screen.findAllByRole('button', { name: 'Open history image: Two saved outputs' })).toHaveLength(2)
     expect(screen.getAllByText('NOT SAVED')).toHaveLength(2)
   })
 

@@ -361,7 +361,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
   return <div ref={container} aria-label="Image editor" role="region"
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) onDropImage?.(file) }}
-    style={{ position: 'relative', width: '100%', height: '100%', minHeight: 300, overflow: 'hidden', backgroundColor: '#202124' }}>
+    style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden', backgroundColor: '#202124' }}>
     <canvas ref={canvas} aria-label="Image editing canvas" onPointerDown={pointerDown} onPointerMove={pointerMove}
       onPointerUp={event => {
         if (event.pointerType === 'touch') {

@@ -6,6 +6,8 @@ describe('WorkspaceShell', () => {
   it('renders each supplied slot in its corresponding landmark', () => {
     render(
       <WorkspaceShell
+        view="editor"
+        library={<p>Recent images</p>}
         actions={<button>Save project</button>}
         tools={<button>Brush tool</button>}
         canvas={<p>Image workspace</p>}
