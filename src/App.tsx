@@ -467,16 +467,11 @@ export default function App() {
       </>}
       tools={<ToolRail tool={tool} hasImage={!!image && !busy && !cropApplying} disabled={busy || cropApplying} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy && !cropApplying) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
-        <div className="tool-options" role="group" aria-label="Tool options">
-          <span className="tool-options-name">{comparing ? 'Compare' : activeTool.name}</span>
-          {image && (tool === 'mask' || tool === 'markup' || tool === 'eraser') && !comparing && <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
-          {image && tool === 'crop' && !comparing
-            ? <CropControls originalRatio={imageInfo ? imageInfo.width / imageInfo.height : 1} rect={cropRect} disabled={busy || cropApplying} onRatioChange={(ratio, valid) => { setCropValid(valid); if (valid) setCropRatio(ratio) }} onApply={() => { void applyCrop() }} onCancel={() => chooseTool('hand')} />
-            : <span className="tool-options-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Drag the divider to compare before and after' : activeTool.hint}</span>}
-        </div>
         <div className={`canvas-document-bar${tool === 'crop' ? ' canvas-document-bar--cropping' : ''}`}>
           <div className="document-tab"><ImagePlus size={14} aria-hidden="true" /><span title={documentName}>{documentName}</span></div>
           {image && tool === 'crop' && <div className="crop-zoom-toolbar">{zoomControls}</div>}
+          {image && (tool === 'mask' || tool === 'markup' || tool === 'eraser') && !comparing && <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
+          {image && tool === 'crop' && !comparing && <CropControls originalRatio={imageInfo ? imageInfo.width / imageInfo.height : 1} rect={cropRect} disabled={busy || cropApplying} onRatioChange={(ratio, valid) => { setCropValid(valid); if (valid) setCropRatio(ratio) }} onApply={() => { void applyCrop() }} onCancel={() => chooseTool('hand')} />}
           <span className="document-meta">{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : image ? 'Image open' : 'No image selected'}</span>
         </div>
         <div className="canvas-viewport">
@@ -498,7 +493,7 @@ export default function App() {
         </div>}
         <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy || cropApplying} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
       </>}
-      status={<>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}{unsavedCrop && <><span className="status-separator" /><span>{image === unsavedCrop ? 'Crop not exported' : 'Cropped source not exported'}</span></>}</>}
+      status={<>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{view === 'editor' && <><span className="status-separator" /><span className="status-tool-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Compare · Drag the divider to compare before and after' : `${activeTool.name} · ${activeTool.hint}`}</span></>}{unsavedCrop && <><span className="status-separator" /><span>{image === unsavedCrop ? 'Crop not exported' : 'Cropped source not exported'}</span></>}</>}
     />
     {keyDialog && <KeyDialog initialKeys={keys} onClose={() => setKeyDialog(false)} onSave={next => { writeKeys(next); setKeys(next); setError('') }} />}
     {needRefresh && <div className="update-banner" role="status"><span>A new version is ready.</span><button type="button" className="studio-button" onClick={() => {

@@ -70,6 +70,39 @@ async function dimensions(page: Page) {
   return { width: Number(match[1]), height: Number(match[2]) }
 }
 
+test('current tool guidance appears in the status bar while controls remain usable', async ({ page }) => {
+  await openImage(page)
+  const status = page.getByRole('contentinfo')
+  const canvas = page.getByRole('main', { name: 'Canvas' })
+  await expect(status).toContainText('Hand tool · Drag to move the image')
+  await expect(status).not.toContainText('Export excludes mask & markup')
+  await expect(canvas).not.toContainText('Drag to move the image')
+
+  await page.getByRole('button', { name: 'Mask brush' }).click()
+  await expect(status).toContainText('Mask brush · Paint the area to edit')
+  await page.getByLabel('Brush size').fill('72')
+  await expect(page.getByLabel('Brush size')).toHaveValue('72')
+
+  await page.getByRole('button', { name: 'Crop tool' }).click()
+  await expect(status).toContainText('Crop tool · Drag the frame or its handles to crop')
+  await expect(page.getByRole('button', { name: 'Apply crop' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel crop' }).click()
+
+  await page.getByRole('button', { name: 'Zoom tool' }).click()
+  await expect(status).toContainText('Zoom tool · Click to zoom in')
+})
+
+test('crop controls leave room for the canvas on a narrow desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 700 })
+  await openImage(page)
+  await page.getByRole('button', { name: 'Crop tool' }).click()
+  await page.getByLabel('Crop ratio', { exact: true }).selectOption({ label: 'Custom' })
+  const canvas = await page.getByLabel('Image editing canvas').boundingBox()
+  expect(canvas?.height).toBeGreaterThan(480)
+  await expect(page.getByRole('button', { name: 'Apply crop' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cancel crop' })).toBeVisible()
+})
+
 test('Z zooms in at the pointer and Alt-click zooms back out', async ({ page }) => {
   await openImage(page)
   await page.keyboard.press('z')
