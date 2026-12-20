@@ -16,7 +16,7 @@ export default function WorkspaceShell({ view, actions, tools, canvas, inspector
     <div className={`workspace-shell${view === 'library' ? ' workspace-shell--library' : ''}`}>
       <header className="workspace-header">
         <div className="workspace-brand" aria-label="AI Image Studio">
-          <span className="workspace-brand-mark" aria-hidden="true">Ai</span>
+          <img src="/favicon.svg" width="28" height="28" alt="" />
           <span className="workspace-brand-name">Image <strong>Studio</strong></span>
         </div>
         <div className="workspace-actions">{actions}</div>

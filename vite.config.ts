@@ -13,13 +13,14 @@ export default defineConfig({
         name: 'AI Image Studio',
         short_name: 'Image Studio',
         description: 'A local-first workspace for creating and editing images with your own API keys.',
-        theme_color: '#17191c',
-        background_color: '#17191c',
+        theme_color: '#1b1d20',
+        background_color: '#1b1d20',
         display: 'standalone',
         start_url: './',
         icons: [
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

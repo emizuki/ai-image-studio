@@ -49,23 +49,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 }
 .workspace-brand, .workspace-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .workspace-actions { justify-content: flex-end; flex-wrap: wrap; }
-.workspace-brand { white-space: nowrap; }
-.workspace-brand-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 auto;
-  border: 1px solid #548ac5;
-  border-radius: 4px;
-  background: #1d344d;
-  color: #a8d0ff;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-}
+.workspace-brand { gap: 8px; white-space: nowrap; }
+.workspace-brand img { flex: none; }
 .workspace-brand-name { color: #e2e2e2; font-size: 12px; font-weight: 500; }
-.workspace-brand-name strong { color: #fff; font-weight: 700; }
+.workspace-brand-name strong { color: #fff; font-weight: 600; }
 .workspace-tools {
   grid-area: tools;
   display: flex;
