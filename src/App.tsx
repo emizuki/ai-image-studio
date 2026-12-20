@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Columns2, Download, KeyRound, Maximize2, Plus, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
+import { Columns2, Download, ImagePlus, KeyRound, Maximize2, Plus, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import WorkspaceShell from './components/WorkspaceShell'
 import Inspector from './components/Inspector'
@@ -30,6 +30,13 @@ function downloadBlob(blob: Blob, name: string) {
 const imageExtensions: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
   'image/gif': 'gif', 'image/svg+xml': 'svg',
+}
+
+const toolDetails: Record<EditorTool, { name: string; hint: string }> = {
+  hand: { name: 'Hand tool', hint: 'Drag to move the image' },
+  mask: { name: 'Mask brush', hint: 'Paint the area to edit · Use mask or markup, not both' },
+  markup: { name: 'Markup brush', hint: 'Draw guidance for the edit · Use mask or markup, not both' },
+  eraser: { name: 'Eraser', hint: 'Erase mask and markup, not image pixels' },
 }
 
 function PartialPreview({ image }: { image: Blob }) {
@@ -335,28 +342,39 @@ export default function App() {
 
   const openPicker = () => fileInput.current?.click()
   const zoomTo = (next: number) => setZoom(Math.max(0.1, Math.min(5, next)))
+  const documentName = image instanceof File ? image.name : image ? 'Generated image' : 'New canvas'
+  const activeTool = toolDetails[tool]
   return <>
     <input ref={fileInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; if (file) openImage(file); event.currentTarget.value = '' }} />
     <WorkspaceShell
-      actions={<><span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span><button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button><button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button><button type="button" className="studio-button header-button" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button></>}
+      actions={<><span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span><button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button><button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button><button type="button" className="studio-button header-button" title="Export the current image without mask or markup" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button></>}
       tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
       canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
-        <div className="canvas-topline"><span>WORKSPACE <span className="topline-slash">/</span> {image ? 'UNTITLED IMAGE' : 'NEW CANVAS'}</span><span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : 'READY TO CREATE'}</span></div>
-        {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor key={editorRevision} ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><Sparkles size={26} strokeWidth={1.4} /></div><span className="eyebrow">YOUR CANVAS AWAITS</span><h2>It starts with an idea.</h2><p>Describe what you imagine, or bring in an image and make it your own.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image <span>↗</span></button><span className="empty-hint">DROP AN IMAGE HERE · OR PASTE FROM CLIPBOARD</span></div>}
-        {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
-        {partial && <PartialPreview image={partial} />}
-        <div className="canvas-toolbar floating-toolbar">{image && <>
-          <button className="studio-icon-button" type="button" aria-label="Zoom out" disabled={comparing} onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button>
-          <span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span>
-          <button className="studio-icon-button" type="button" aria-label="Zoom in" disabled={comparing} onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button>
-          <button className="studio-icon-button" type="button" aria-label="Fit image" disabled={comparing} onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>
-          {tool !== 'hand' && !comparing && <label className="brush-control">Brush <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
-          {lastEdit && <><button className="studio-button compare-action" type="button" aria-label="Compare before and after" aria-pressed={comparing} disabled={busy} onClick={() => setComparing(value => !value)}><Columns2 size={15} /> Compare</button>
-          <button className="studio-button compare-action" type="button" aria-label="Revert edit" disabled={busy} onClick={revertLastEdit}><RotateCcw size={15} /> Revert</button></>}
-        </>}</div>
+        <div className="tool-options" role="group" aria-label="Tool options">
+          <span className="tool-options-name">{comparing ? 'Compare' : activeTool.name}</span>
+          {image && tool !== 'hand' && !comparing && <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
+          <span className="tool-options-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Drag the divider to compare before and after' : activeTool.hint}</span>
+        </div>
+        <div className="canvas-document-bar">
+          <div className="document-tab"><ImagePlus size={14} aria-hidden="true" /><span title={documentName}>{documentName}</span></div>
+          <span className="document-meta">{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : image ? 'Image open' : 'No image selected'}</span>
+        </div>
+        <div className="canvas-viewport">
+          {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor key={editorRevision} ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><ImagePlus size={25} strokeWidth={1.5} /></div><h2>Start with an image</h2><p>Open an image to edit, or describe what you want to create in the prompt.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image</button><span className="empty-hint">Drop an image here or paste from clipboard</span></div>}
+          {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
+          {partial && <PartialPreview image={partial} />}
+          <div className="canvas-toolbar floating-toolbar">{image && <>
+            <button className="studio-icon-button" type="button" aria-label="Zoom out" disabled={comparing} onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button>
+            <span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span>
+            <button className="studio-icon-button" type="button" aria-label="Zoom in" disabled={comparing} onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button>
+            <button className="studio-icon-button" type="button" aria-label="Fit image" disabled={comparing} onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>
+            {lastEdit && <><button className="studio-button compare-action" type="button" aria-label="Compare before and after" aria-pressed={comparing} disabled={busy} onClick={() => setComparing(value => !value)}><Columns2 size={15} /> Compare</button>
+            <button className="studio-button compare-action" type="button" aria-label="Revert edit" disabled={busy} onClick={revertLastEdit}><RotateCcw size={15} /> Revert</button></>}
+          </>}</div>
+        </div>
       </div>}
       inspector={<><Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} /><HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} /></>}
-      status={<><span className="status-dot" /> <span>{online ? 'Online' : 'Offline · local history available'}</span><span className="status-separator" /> <span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span><span className="status-spacer" /><span>LOCAL HISTORY · DIRECT API</span></>}
+      status={<><span className="status-dot" /> <span>{online ? 'Online' : 'Offline · local history available'}</span><span className="status-separator" /> <span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}<span className="status-spacer" /><span>LOCAL HISTORY · DIRECT API</span></>}
     />
     {keyDialog && <KeyDialog initialKeys={keys} onClose={() => setKeyDialog(false)} onSave={next => { writeKeys(next); setKeys(next); setError('') }} />}
     {needRefresh && <div className="update-banner" role="status"><span>A new version is ready.</span><button type="button" className="studio-button" onClick={() => {

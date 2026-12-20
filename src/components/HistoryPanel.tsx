@@ -27,7 +27,7 @@ function Thumbnail({ image }: { image: Blob }) {
 export default function HistoryPanel({ items, selectedId, disabled, unsavedIds, onSelect, onDelete, onClear, onExport, onImport }: HistoryPanelProps) {
   const importInput = useRef<HTMLInputElement>(null)
   return <section className="inspector-section history-section">
-    <div className="section-title-row"><div><span className="eyebrow">YOUR LIBRARY</span><h2 className="section-heading">Recent creations <span className="count-badge">{items.length}</span></h2></div>
+    <div className="section-title-row"><div><h2 className="section-heading">Recent creations <span className="count-badge">{items.length}</span></h2></div>
       <button type="button" className="studio-icon-button" aria-label="Import history backup" title="Import history backup" disabled={disabled} onClick={() => importInput.current?.click()}><Upload size={15} /></button>
       <button type="button" className="studio-icon-button" aria-label="Export history backup" title="Export history backup" onClick={onExport} disabled={disabled || !items.length}><Download size={15} /></button>
       <button type="button" className="studio-icon-button" aria-label="Clear history" title="Clear history" onClick={onClear} disabled={disabled || !items.length}><Trash2 size={15} /></button>
