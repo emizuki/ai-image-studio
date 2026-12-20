@@ -5,6 +5,7 @@ import WorkspaceShell from './components/WorkspaceShell'
 import Inspector from './components/Inspector'
 import HistoryPanel from './components/HistoryPanel'
 import CompareView from './components/CompareView'
+import CropControls from './components/CropControls'
 import KeyDialog from './components/KeyDialog'
 import ToolRail from './components/ToolRail'
 import CanvasEditor from './editor/CanvasEditor'
@@ -15,7 +16,7 @@ import { estimateOpenAICost } from './providers/openai-cost'
 import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from './providers/openai-options'
 import { generateOpenAI } from './providers/openai'
 import { clearHistory, deleteHistory, exportHistory, importHistory, listHistory, saveHistory } from './storage/history'
-import type { EditorHandle, EditorTool, HistoryItem, ImageMode, ImageOptions, ImageRequest, Provider } from './types'
+import type { CropRect, EditorHandle, EditorImageChange, EditorTool, HistoryItem, ImageMode, ImageOptions, ImageRequest, Provider } from './types'
 import './App.css'
 
 function downloadBlob(blob: Blob, name: string) {
@@ -37,7 +38,12 @@ const toolDetails: Record<EditorTool, { name: string; hint: string }> = {
   mask: { name: 'Mask brush', hint: 'Paint the area to edit · Use mask or markup, not both' },
   markup: { name: 'Markup brush', hint: 'Draw guidance for the edit · Use mask or markup, not both' },
   eraser: { name: 'Eraser', hint: 'Erase mask and markup, not image pixels' },
+  zoom: { name: 'Zoom tool', hint: 'Click to zoom in · Alt-click to zoom out' },
+  crop: { name: 'Crop tool', hint: 'Drag the frame or its handles to crop' },
 }
+
+type LastEdit = { before: Blob; beforeId: string | null; resultIds: string[] }
+type CropUndoContext = { selectedId: string | null; lastEdit: LastEdit | null; unsavedCrop: Blob | null }
 
 function PartialPreview({ image }: { image: Blob }) {
   const element = useRef<HTMLImageElement>(null)
@@ -60,7 +66,8 @@ export default function App() {
   const [keyDialog, setKeyDialog] = useState(false)
   const [image, setImage] = useState<Blob | null>(null)
   const [editorRevision, setEditorRevision] = useState(0)
-  const [lastEdit, setLastEdit] = useState<{ before: Blob; beforeId: string | null; resultIds: string[] } | null>(null)
+  const [lastEdit, setLastEdit] = useState<LastEdit | null>(null)
+  const [unsavedCrop, setUnsavedCrop] = useState<Blob | null>(null)
   const [comparing, setComparing] = useState(false)
   const [partial, setPartial] = useState<Blob | null>(null)
   const [references, setReferences] = useState<File[]>([])
@@ -70,12 +77,17 @@ export default function App() {
   const [tool, setTool] = useState<EditorTool>('hand')
   const [brushSize, setBrushSize] = useState(36)
   const [zoom, setZoom] = useState(1)
+  const [cropRatio, setCropRatio] = useState<number | null>(null)
+  const [cropValid, setCropValid] = useState(true)
+  const [cropRect, setCropRect] = useState<CropRect | null>(null)
   const [imageInfo, setImageInfo] = useState<{ width: number; height: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cropApplying, setCropApplying] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const editor = useRef<EditorHandle>(null)
+  const cropUndo = useRef<CropUndoContext | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const requestController = useRef<AbortController | null>(null)
   const { needRefresh: [needRefresh, setNeedRefresh], updateServiceWorker } = useRegisterSW()
@@ -89,6 +101,14 @@ export default function App() {
   const refreshHistory = useCallback(async () => {
     setHistory(await listHistory())
   }, [])
+
+  const confirmDiscard = useCallback((action: string, preserveCrop = false) => {
+    const strokes = !!editor.current?.hasEdits()
+    const crop = !!unsavedCrop && !preserveCrop
+    if (!strokes && !crop) return true
+    const work = strokes && crop ? 'the current brush strokes and unexported crop' : strokes ? 'the current brush strokes' : 'the unexported crop'
+    return window.confirm(`${action} and discard ${work}?`)
+  }, [unsavedCrop])
 
   useEffect(() => {
     const updateView = () => setView(window.location.hash === '#library' ? 'library' : 'editor')
@@ -117,9 +137,12 @@ export default function App() {
       setError('Choose a PNG, JPEG, or WebP image for editing.')
       return
     }
-    if (editor.current?.hasEdits() && !window.confirm('Open another image and discard the current brush strokes?')) return
+    if (!confirmDiscard('Open another image')) return
     setImage(file)
     setLastEdit(null)
+    setUnsavedCrop(null)
+    cropUndo.current = null
+    if (tool === 'crop') setTool('hand')
     setComparing(false)
     setImageInfo(null)
     setMode('edit')
@@ -129,16 +152,61 @@ export default function App() {
     setZoom(1)
     setError('')
     setNotice('')
-  }, [provider, model])
+  }, [provider, model, confirmDiscard, tool])
 
   const chooseTool = useCallback((next: EditorTool) => {
     setComparing(false)
+    if (next === 'crop' && tool !== 'crop') {
+      setCropRatio(null)
+      setCropValid(true)
+      setCropRect(null)
+    }
     setTool(next)
-    if (next !== 'hand' && mode === 'generate') {
+    if (next !== 'hand' && next !== 'zoom' && mode === 'generate') {
       setMode('edit')
       setOptions(previous => normalizeOptions(previous, provider, model, 'edit'))
     }
-  }, [mode, provider, model])
+  }, [mode, provider, model, tool])
+
+  const handleEditorImageChange = useCallback((next: Blob, change: EditorImageChange) => {
+    if (change === 'crop') {
+      cropUndo.current = { selectedId, lastEdit, unsavedCrop }
+      setSelectedId(null)
+      setLastEdit(null)
+      setUnsavedCrop(next)
+      setNotice(image?.type === 'image/gif' || image?.type === 'image/svg+xml'
+        ? 'Crop applied as PNG. Export to keep your changes.'
+        : 'Crop applied. Export to keep your changes.')
+    } else {
+      const previous = cropUndo.current!
+      const selectedExists = previous.selectedId !== null &&
+        (history.some(item => item.id === previous.selectedId) || unsaved.some(item => item.id === previous.selectedId))
+      setSelectedId(selectedExists ? previous.selectedId : null)
+      setLastEdit(previous.lastEdit)
+      setUnsavedCrop(previous.unsavedCrop)
+      cropUndo.current = null
+      setNotice('Crop undone.')
+    }
+    setImage(next)
+    setComparing(false)
+    setError('')
+  }, [image, selectedId, lastEdit, unsavedCrop, history, unsaved])
+
+  const applyCrop = useCallback(async () => {
+    if (!image || !cropRect || !cropValid || busy || cropApplying) return
+    if (unsavedCrop && image !== unsavedCrop && !window.confirm('Applying this crop will discard an unexported cropped source. Continue?')) return
+    setCropApplying(true)
+    try {
+      if (await editor.current?.applyCrop()) {
+        setTool('hand')
+        setCropRect(null)
+      }
+    } catch (cause) {
+      setError(cleanError(cause))
+    } finally {
+      setCropApplying(false)
+    }
+  }, [image, cropRect, cropValid, busy, cropApplying, unsavedCrop, cleanError])
 
   useEffect(() => {
     const preventFileNavigation = (event: DragEvent) => {
@@ -151,15 +219,15 @@ export default function App() {
 
   useEffect(() => {
     const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-      if (busy || unsaved.length || editor.current?.hasEdits()) { event.preventDefault(); event.returnValue = '' }
+      if (busy || cropApplying || unsaved.length || unsavedCrop || editor.current?.hasEdits()) { event.preventDefault(); event.returnValue = '' }
     }
     window.addEventListener('beforeunload', warnBeforeLeaving)
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving)
-  }, [busy, unsaved.length])
+  }, [busy, cropApplying, unsaved.length, unsavedCrop])
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (view !== 'editor') return
+      if (view !== 'editor' || cropApplying) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       const file = Array.from(event.clipboardData?.files || []).find(item => item.type.startsWith('image/'))
@@ -167,16 +235,25 @@ export default function App() {
     }
     const onKey = (event: KeyboardEvent) => {
       const target = event.target
-      if (view !== 'editor' || busy || keyDialog || (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)))) return
+      if (view !== 'editor' || busy || cropApplying || keyDialog) return
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) {
+        const cropShortcut = tool === 'crop' && target.closest('.crop-controls') && (event.key === 'Enter' || event.key === 'Escape')
+        if (!cropShortcut) return
+      }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && image) { event.preventDefault(); setComparing(false); editor.current?.undo(); return }
+      if (tool === 'crop' && event.key === 'Escape') { event.preventDefault(); chooseTool('hand'); return }
+      if (tool === 'crop' && event.key === 'Enter') {
+        if (target instanceof HTMLElement && target.closest('button, a, [role="button"]')) return
+        event.preventDefault(); void applyCrop(); return
+      }
       if (!image || event.metaKey || event.ctrlKey || event.altKey) return
-      const next = ({ h: 'hand', b: 'mask', m: 'markup', e: 'eraser' } as const)[event.key.toLowerCase() as 'h' | 'b' | 'm' | 'e']
+      const next = ({ h: 'hand', b: 'mask', m: 'markup', e: 'eraser', z: 'zoom', c: 'crop' } as const)[event.key.toLowerCase() as 'h' | 'b' | 'm' | 'e' | 'z' | 'c']
       if (next) chooseTool(next)
     }
     window.addEventListener('paste', onPaste)
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('paste', onPaste); window.removeEventListener('keydown', onKey) }
-  }, [view, busy, image, keyDialog, openImage, chooseTool])
+  }, [view, busy, cropApplying, image, keyDialog, openImage, chooseTool, tool, applyCrop])
 
   function changeProvider(next: Provider) {
     const nextModel = next === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
@@ -199,7 +276,11 @@ export default function App() {
   }
 
   function selectHistory(item: HistoryItem) {
-    if (editor.current?.hasEdits() && !window.confirm('Open another image and discard the current brush strokes?')) return
+    const preserveCrop = !!unsavedCrop && lastEdit?.before === unsavedCrop && lastEdit.resultIds.includes(item.id)
+    if (!confirmDiscard('Open another image', preserveCrop)) return
+    if (!preserveCrop) setUnsavedCrop(null)
+    cropUndo.current = null
+    if (tool === 'crop') setTool('hand')
     const availableModels = item.provider === 'openai' ? OPENAI_MODELS : GEMINI_MODELS
     const nextModel = availableModels.includes(item.model) ? item.model : item.provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL
     if (item.image === image) setEditorRevision(previous => previous + 1)
@@ -228,14 +309,16 @@ export default function App() {
   }
 
   async function createImage() {
-    if (busy) return
+    if (busy || cropApplying || tool === 'crop') return
     setError('')
     setNotice('')
     if (!prompt.trim()) { setError('Enter a prompt to continue.'); return }
     if (!keys[provider].trim()) { setError(`Add your ${provider === 'openai' ? 'OpenAI' : 'Gemini'} API key to continue.`); setKeyDialog(true); return }
-    if (mode === 'generate' && editor.current?.hasEdits() && !window.confirm('Generate a new image and discard the current brush strokes?')) return
+    if (mode === 'generate' && !confirmDiscard('Generate a new image')) return
     if (mode === 'edit' && !image) { setError('Open an image to edit.'); return }
     if (mode === 'edit' && references.length > (provider === 'openai' ? 15 : 13)) { setError('Remove extra reference images before continuing.'); return }
+    const replacesRetainedCrop = mode === 'edit' && !!unsavedCrop && image !== unsavedCrop
+    if (replacesRetainedCrop && !window.confirm('This edit will discard an unexported cropped source. Continue?')) return
     setComparing(false)
     const controller = new AbortController()
     requestController.current = controller
@@ -256,6 +339,8 @@ export default function App() {
       controller.signal.throwIfAborted()
       if (!result.images.length) throw new Error('The provider returned no image.')
       setImage(result.images[0].blob)
+      if (mode === 'generate' || replacesRetainedCrop) setUnsavedCrop(null)
+      cropUndo.current = null
       setImageInfo(null)
       setSelectedId(null)
       setZoom(1)
@@ -326,8 +411,11 @@ export default function App() {
   }
 
   function revertLastEdit() {
-    if (!lastEdit || busy) return
-    if (editor.current?.hasEdits() && !window.confirm('Revert the edit and discard the current brush strokes?')) return
+    if (!lastEdit || busy || cropApplying) return
+    const preserveCrop = !!unsavedCrop && lastEdit.before === unsavedCrop
+    if (!confirmDiscard('Revert the edit', preserveCrop)) return
+    if (!preserveCrop) setUnsavedCrop(null)
+    cropUndo.current = null
     const sourceAvailable = lastEdit.beforeId !== null &&
       (history.some(item => item.id === lastEdit.beforeId) || unsaved.some(item => item.id === lastEdit.beforeId))
     const resultAvailable = lastEdit.resultIds.some(id =>
@@ -343,8 +431,9 @@ export default function App() {
   }
 
   function newProject() {
-    if (editor.current?.hasEdits() && !window.confirm('Start a new canvas? Unsaved brush strokes will be discarded.')) return
-    setImage(null); setLastEdit(null); setComparing(false); setSelectedId(null); setPrompt(''); setReferences([]); setMode('generate')
+    if (!confirmDiscard('Start a new canvas')) return
+    setImage(null); setLastEdit(null); setUnsavedCrop(null); setComparing(false); setSelectedId(null); setPrompt(''); setReferences([]); setMode('generate')
+    cropUndo.current = null
     setOptions(previous => normalizeOptions(previous, provider, model, 'generate'))
     setTool('hand'); setZoom(1); setImageInfo(null); setError(''); setNotice('')
     if (view === 'library') window.location.hash = '#editor'
@@ -354,6 +443,12 @@ export default function App() {
   const zoomTo = (next: number) => setZoom(Math.max(0.1, Math.min(5, next)))
   const documentName = image instanceof File ? image.name : image ? 'Generated image' : 'New canvas'
   const activeTool = toolDetails[tool]
+  const zoomControls = <>
+    <button className="studio-icon-button" type="button" aria-label="Zoom out" disabled={comparing || cropApplying} onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button>
+    <span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span>
+    <button className="studio-icon-button" type="button" aria-label="Zoom in" disabled={comparing || cropApplying} onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button>
+    <button className="studio-icon-button" type="button" aria-label="Fit image" disabled={comparing || cropApplying} onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>
+  </>
   return <>
     <input ref={fileInput} className="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; if (file) openImage(file); event.currentTarget.value = '' }} />
     <WorkspaceShell
@@ -364,50 +459,50 @@ export default function App() {
           <a href="#library" aria-label="Library" aria-current={view === 'library' ? 'page' : undefined}>Library <span aria-hidden="true">{unsaved.length + history.length}</span></a>
         </nav>
         <div className="workspace-header-actions">
-          {view === 'library' && busy && <span className="header-progress" role="status">Creating image…</span>}
-          <button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button>
+          {view === 'library' && (busy || cropApplying) && <span className="header-progress" role="status">{busy ? 'Creating image…' : 'Applying crop…'}</span>}
+          <button type="button" className="studio-button header-button" disabled={busy || cropApplying} onClick={newProject}><Plus size={15} /> New</button>
           <button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button>
-          <button type="button" className="studio-button header-button" title="Export the current image without mask or markup" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button>
+          <button type="button" className="studio-button header-button" title={tool === 'crop' ? 'Apply or cancel crop before exporting' : 'Export the current image without mask or markup'} disabled={!image || cropApplying || tool === 'crop'} onClick={() => { if (image) { downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`); if (image === unsavedCrop) setUnsavedCrop(null) } }}><Download size={15} /> Export</button>
         </div>
       </>}
-      tools={<ToolRail tool={tool} hasImage={!!image && !busy} disabled={busy} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
-      canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
+      tools={<ToolRail tool={tool} hasImage={!!image && !busy && !cropApplying} disabled={busy || cropApplying} onTool={chooseTool} onOpen={openPicker} onUndo={() => { setComparing(false); editor.current?.undo() }} onClear={() => { setComparing(false); editor.current?.clear() }} />}
+      canvas={<div className="canvas-stage" onDragOver={event => event.preventDefault()} onDrop={event => { if (event.defaultPrevented) return; event.preventDefault(); if (!busy && !cropApplying) { const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) openImage(file) } }}>
         <div className="tool-options" role="group" aria-label="Tool options">
           <span className="tool-options-name">{comparing ? 'Compare' : activeTool.name}</span>
-          {image && tool !== 'hand' && !comparing && <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
-          <span className="tool-options-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Drag the divider to compare before and after' : activeTool.hint}</span>
+          {image && (tool === 'mask' || tool === 'markup' || tool === 'eraser') && !comparing && <label className="brush-control">Size <input aria-label="Brush size" type="range" min="2" max="256" value={brushSize} onChange={event => setBrushSize(Number(event.target.value))} /><span>{brushSize}px</span></label>}
+          {image && tool === 'crop' && !comparing
+            ? <CropControls originalRatio={imageInfo ? imageInfo.width / imageInfo.height : 1} rect={cropRect} disabled={busy || cropApplying} onRatioChange={(ratio, valid) => { setCropValid(valid); if (valid) setCropRatio(ratio) }} onApply={() => { void applyCrop() }} onCancel={() => chooseTool('hand')} />
+            : <span className="tool-options-hint">{!image ? 'Open an image to use editing tools' : comparing ? 'Drag the divider to compare before and after' : activeTool.hint}</span>}
         </div>
-        <div className="canvas-document-bar">
+        <div className={`canvas-document-bar${tool === 'crop' ? ' canvas-document-bar--cropping' : ''}`}>
           <div className="document-tab"><ImagePlus size={14} aria-hidden="true" /><span title={documentName}>{documentName}</span></div>
+          {image && tool === 'crop' && <div className="crop-zoom-toolbar">{zoomControls}</div>}
           <span className="document-meta">{imageInfo ? `${imageInfo.width} × ${imageInfo.height} PX` : image ? 'Image open' : 'No image selected'}</span>
         </div>
         <div className="canvas-viewport">
-          {image ? <div className="editor-frame" style={busy ? { pointerEvents: 'none' } : undefined}><CanvasEditor key={editorRevision} ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} onZoomChange={setZoom} onImageInfo={setImageInfo} onDropImage={busy ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><ImagePlus size={25} strokeWidth={1.5} /></div><h2>Start with an image</h2><p>Open an image to edit, or describe what you want to create in the prompt.</p><button type="button" className="studio-button empty-open" disabled={busy} onClick={openPicker}>Open an image</button><span className="empty-hint">Drop an image here or paste from clipboard</span></div>}
+          {image ? <div className="editor-frame" style={busy || cropApplying ? { pointerEvents: 'none' } : undefined}><CanvasEditor key={editorRevision} ref={editor} image={image} tool={tool} brushSize={brushSize} zoom={zoom} cropRatio={cropRatio} onZoomChange={setZoom} onImageChange={handleEditorImageChange} onCropRectChange={setCropRect} onImageInfo={setImageInfo} onDropImage={busy || cropApplying ? undefined : openImage} /></div> : <div className="canvas-empty empty-state"><div className="empty-mark"><ImagePlus size={25} strokeWidth={1.5} /></div><h2>Start with an image</h2><p>Open an image to edit, or describe what you want to create in the prompt.</p><button type="button" className="studio-button empty-open" disabled={busy || cropApplying} onClick={openPicker}>Open an image</button><span className="empty-hint">Drop an image here or paste from clipboard</span></div>}
           {comparing && lastEdit && image && <CompareView before={lastEdit.before} after={image} />}
           {partial && <PartialPreview image={partial} />}
-          <div className="canvas-toolbar floating-toolbar">{image && <>
-            <button className="studio-icon-button" type="button" aria-label="Zoom out" disabled={comparing} onClick={() => zoomTo(zoom / 1.2)}><ZoomOut size={16} /></button>
-            <span className="zoom-readout" title="Relative to fit">{Math.round(zoom * 100)}%</span>
-            <button className="studio-icon-button" type="button" aria-label="Zoom in" disabled={comparing} onClick={() => zoomTo(zoom * 1.2)}><ZoomIn size={16} /></button>
-            <button className="studio-icon-button" type="button" aria-label="Fit image" disabled={comparing} onClick={() => editor.current?.fit()}><Maximize2 size={15} /></button>
+          {image && tool !== 'crop' && <div className="canvas-toolbar floating-toolbar">
+            {zoomControls}
             {lastEdit && <><button className="studio-button compare-action" type="button" aria-label="Compare before and after" aria-pressed={comparing} disabled={busy} onClick={() => setComparing(value => !value)}><Columns2 size={15} /> Compare</button>
             <button className="studio-button compare-action" type="button" aria-label="Revert edit" disabled={busy} onClick={revertLastEdit}><RotateCcw size={15} /> Revert</button></>}
-          </>}</div>
+          </div>}
         </div>
       </div>}
-      inspector={<Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} />}
+      inspector={<Inspector provider={provider} model={model} mode={mode} options={options} prompt={prompt} references={references} hasImage={!!image} busy={busy} cropApplying={cropApplying} cropActive={tool === 'crop'} error={error} notice={notice} onProvider={changeProvider} onModel={changeModel} onMode={changeMode} onOptions={next => setOptions(normalizeOptions(next, provider, model, mode))} onPrompt={setPrompt} onReferences={files => { const limit = provider === 'openai' ? 15 : 13; if (files.length > limit) setError(`This provider allows at most ${limit} additional reference images.`); else { setReferences(files); setError('') } }} onSubmit={createImage} onCancel={() => requestController.current?.abort()} />}
       library={<>
         {(error || notice) && <div className="library-messages">
           {error && <p role="alert" className="error-message">{error}</p>}
           {notice && <p role="status" className="notice-message">{notice}</p>}
         </div>}
-        <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
+        <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy || cropApplying} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
       </>}
-      status={<>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}</>}
+      status={<>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}{unsavedCrop && <><span className="status-separator" /><span>{image === unsavedCrop ? 'Crop not exported' : 'Cropped source not exported'}</span></>}</>}
     />
     {keyDialog && <KeyDialog initialKeys={keys} onClose={() => setKeyDialog(false)} onSave={next => { writeKeys(next); setKeys(next); setError('') }} />}
     {needRefresh && <div className="update-banner" role="status"><span>A new version is ready.</span><button type="button" className="studio-button" onClick={() => {
-      if ((busy || unsaved.length > 0 || editor.current?.hasEdits()) && !window.confirm('Updating reloads the app. Export unsaved images and finish or cancel any request first. Continue?')) return
+      if ((busy || cropApplying || unsaved.length > 0 || unsavedCrop || editor.current?.hasEdits()) && !window.confirm('Updating reloads the app. Export unsaved images and finish or cancel any request first. Continue?')) return
       updateServiceWorker(true).catch(cause => setError(cleanError(cause)))
     }}>Update</button><button type="button" className="studio-icon-button" aria-label="Dismiss update" onClick={() => setNeedRefresh(false)}>×</button></div>}
   </>

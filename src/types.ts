@@ -1,7 +1,9 @@
 export type Provider = 'openai' | 'gemini'
 export type ImageMode = 'generate' | 'edit'
 export type OutputFormat = 'png' | 'jpeg' | 'webp' | 'gif' | 'svg'
-export type EditorTool = 'hand' | 'mask' | 'markup' | 'eraser'
+export type EditorTool = 'hand' | 'mask' | 'markup' | 'eraser' | 'zoom' | 'crop'
+export type CropRect = { x: number; y: number; width: number; height: number }
+export type EditorImageChange = 'crop' | 'undo-crop'
 
 export interface ImageOptions {
   size: string
@@ -79,6 +81,7 @@ export interface EditorHandle {
   undo: () => void
   clear: () => void
   fit: () => void
+  applyCrop: () => Promise<boolean>
 }
 
 export interface EditorProps {
@@ -86,7 +89,10 @@ export interface EditorProps {
   tool: EditorTool
   brushSize: number
   zoom: number
+  cropRatio: number | null
   onZoomChange: (zoom: number) => void
+  onImageChange: (image: Blob, change: EditorImageChange) => void
+  onCropRectChange: (rect: CropRect | null) => void
   onImageInfo?: (info: { width: number; height: number } | null) => void
   onDropImage?: (file: File) => void
 }

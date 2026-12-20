@@ -1,0 +1,18 @@
+.crop-controls {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.crop-control-label { color: #d5d5d5; font-weight: 600; }
+.crop-ratio-select { width: auto; min-width: 90px; min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
+.crop-custom-ratio { display: flex; align-items: center; gap: 4px; }
+.crop-ratio-input { width: 58px; min-width: 0; min-height: 30px; padding: 4px 6px; font-variant-numeric: tabular-nums; }
+.crop-ratio-input[aria-invalid='true'] { border-color: #d58d84; }
+.crop-controls .crop-swap { width: 30px; min-width: 30px; height: 30px; }
+.crop-dimensions { color: #c9c9c9; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.crop-action { min-height: 30px; padding: 5px 9px; white-space: nowrap; }

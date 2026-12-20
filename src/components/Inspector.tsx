@@ -13,6 +13,8 @@ interface InspectorProps {
   references: File[]
   hasImage: boolean
   busy: boolean
+  cropApplying: boolean
+  cropActive: boolean
   error: string
   notice: string
   onProvider: (provider: Provider) => void
@@ -28,7 +30,7 @@ interface InspectorProps {
 const presets = ['auto', '1024x1024', '1536x1024', '1024x1536', '2048x2048', '2048x1152', '1152x2048', '3840x2160', '2160x3840']
 
 export default function Inspector(props: InspectorProps) {
-  const { provider, model, mode, options, prompt, references, hasImage, busy, error, notice } = props
+  const { provider, model, mode, options, prompt, references, hasImage, busy, cropApplying, cropActive, error, notice } = props
   const [customSize, setCustomSize] = useState(false)
   const referenceInput = useRef<HTMLInputElement>(null)
   const set = <K extends keyof ImageOptions>(key: K, value: ImageOptions[K]) => props.onOptions({ ...options, [key]: value })
@@ -36,7 +38,7 @@ export default function Inspector(props: InspectorProps) {
   const models = provider === 'openai' ? OPENAI_MODELS : GEMINI_MODELS
 
   return <form className="inspector-form" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
-    <fieldset disabled={busy} className="inspector-fields">
+    <fieldset disabled={busy || cropApplying} className="inspector-fields">
       <section className="inspector-section inspector-header">
         <div className="section-title-row"><h1 className="inspector-heading">AI workspace</h1></div>
         <div className="segmented mode-segment" aria-label="Image mode">
@@ -76,9 +78,12 @@ export default function Inspector(props: InspectorProps) {
     </fieldset>
     <div className="submit-area">
       {busy && <div className="request-progress"><span role="status"><LoaderCircle size={15} className="spin" /> Creating your image…</span><button className="text-button" type="button" onClick={props.onCancel}>Cancel</button></div>}
+      {cropApplying && <div className="request-progress"><span role="status"><LoaderCircle size={15} className="spin" /> Applying crop…</span></div>}
       {error && <p role="alert" className="error-message inspector-message">{error}</p>}
       {notice && <p role="status" className="notice-message inspector-message">{notice}</p>}
-      <button type="submit" className="studio-button studio-button--primary generate-button" disabled={busy || !prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button><p className="helper-text">Uses your own API key · Provider charges may apply</p>
+      <button type="submit" className="studio-button studio-button--primary generate-button" disabled={busy || cropApplying || cropActive || !prompt.trim() || (mode === 'edit' && !hasImage)}><Sparkles size={16} /> {mode === 'generate' ? 'Generate image' : 'Apply edit'} <span>↗</span></button>
+      {cropActive && <p className="helper-text">Apply or cancel the crop before editing.</p>}
+      <p className="helper-text">Uses your own API key · Provider charges may apply</p>
     </div>
   </form>
 }

@@ -44,6 +44,33 @@ describe('edit history', () => {
     expect(history.visible()[0].points).toEqual([{ x: 0, y: 0 }])
   })
 
+  it('undoes strokes after a crop before returning the crop marker', () => {
+    const history = new EditHistory()
+    const before = { tool: 'mask' as const, width: 4, points: [{ x: 10, y: 10 }] }
+    const after = { tool: 'markup' as const, width: 3, points: [{ x: 15, y: 15 }] }
+    history.push(before)
+    history.crop()
+    history.push(after)
+    expect(history.visible()).toEqual([before, after])
+    expect(history.undo()?.tool).toBe('markup')
+    expect(history.undo()?.tool).toBe('crop')
+    expect(history.visible()).toEqual([before])
+  })
+
+  it('retains only the latest crop marker and keeps clear undoable', () => {
+    const history = new EditHistory()
+    const stroke = { tool: 'mask' as const, width: 2, points: [{ x: 2, y: 2 }] }
+    history.push(stroke)
+    history.crop()
+    history.clear()
+    history.crop()
+    expect(history.undo()?.tool).toBe('crop')
+    expect(history.hasEdits()).toBe(false)
+    expect(history.undo()?.tool).toBe('clear')
+    expect(history.visible()).toEqual([stroke])
+    expect(history.undo()?.tool).toBe('mask')
+  })
+
   it('drops all drawing actions when switching images', () => {
     const history = new EditHistory()
     history.push({ tool: 'markup', width: 4, points: [{ x: 1, y: 2 }] })

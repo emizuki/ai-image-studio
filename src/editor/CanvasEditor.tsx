@@ -1,10 +1,32 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { EditorHandle, EditorLayers, EditorProps, Provider } from '../types'
+import type { CropRect, EditorHandle, EditorLayers, EditorProps, Provider } from '../types'
 import { convertMask, EditHistory, fitTransform, imagePoint, scalePan, validateGeminiMaskSource, validateOpenAIMarkupSize } from './masks'
 import type { Stroke } from './masks'
+import { fitCrop, makeCrop, moveCrop, normalizeCrop, resizeCrop, zoomPanAt } from './crop'
+import type { CropHandle } from './crop'
 
-type DocumentLayers = { source: Blob; image: HTMLImageElement; mask: HTMLCanvasElement; markup: HTMLCanvasElement }
+type DocumentLayers = { source: Blob; image: HTMLImageElement; mask: HTMLCanvasElement; markup: HTMLCanvasElement; origin: { x: number; y: number } }
+type CropDrag = { kind: 'draw' | 'move' | CropHandle; start: { x: number; y: number }; rect: CropRect }
+type ActivePointer = { id: number; x: number; y: number; stroke?: Stroke; crop?: CropDrag }
+const handles: CropHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+
+function handlePoint(rect: CropRect, handle: CropHandle) {
+  return {
+    x: rect.x + (handle.includes('w') ? 0 : handle.includes('e') ? rect.width : rect.width / 2),
+    y: rect.y + (handle.includes('n') ? 0 : handle.includes('s') ? rect.height : rect.height / 2),
+  }
+}
+
+function loadImage(blob: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob)
+    const loaded = new Image()
+    loaded.onload = () => { URL.revokeObjectURL(url); resolve(loaded) }
+    loaded.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not load the cropped image.')) }
+    loaded.src = url
+  })
+}
 
 function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
@@ -33,6 +55,7 @@ function drawSegment(current: DocumentLayers, stroke: Stroke, from: Stroke['poin
   for (const target of targets) {
     const ctx = context(target)
     ctx.save()
+    ctx.translate(-current.origin.x, -current.origin.y)
     ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out' : 'source-over'
     ctx.strokeStyle = stroke.tool === 'mask' ? '#38bdf8' : '#ff3030'
     ctx.fillStyle = ctx.strokeStyle
@@ -68,7 +91,7 @@ function canvasHasPixels(canvas: HTMLCanvasElement) {
 }
 
 const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor(
-  { image, tool, brushSize, zoom, onZoomChange, onImageInfo, onDropImage }, ref,
+  { image, tool, brushSize, zoom, cropRatio, onZoomChange, onImageChange, onCropRectChange, onImageInfo, onDropImage }, ref,
 ) {
   const container = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -77,7 +100,16 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
   const history = useRef(new EditHistory())
   const pan = useRef({ x: 0, y: 0 })
   const zoomRef = useRef(zoom)
-  const active = useRef<{ id: number; x: number; y: number; stroke?: Stroke } | null>(null)
+  const active = useRef<ActivePointer | null>(null)
+  const cropRect = useRef<CropRect | null>(null)
+  const cropSnapshot = useRef<DocumentLayers | null>(null)
+  const revision = useRef(0)
+  const imageProp = useRef(image)
+  imageProp.current = image
+  const cropCallback = useRef(onCropRectChange)
+  cropCallback.current = onCropRectChange
+  const toolRef = useRef(tool)
+  toolRef.current = tool
   const touches = useRef(new Set<number>())
   const multiTouch = useRef(false)
   const errorRef = useRef<string | null>(null)
@@ -151,6 +183,41 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     ctx.globalAlpha = 1
     ctx.drawImage(current.markup, 0, 0)
     ctx.restore()
+    const crop = cropRect.current
+    if (toolRef.current === 'crop' && crop) {
+      const x = t.x + crop.x * t.scale
+      const y = t.y + crop.y * t.scale
+      const w = crop.width * t.scale
+      const h = crop.height * t.scale
+      const imageWidth = current.image.naturalWidth * t.scale
+      const imageHeight = current.image.naturalHeight * t.scale
+      ctx.save()
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'
+      ctx.fillRect(t.x, t.y, imageWidth, Math.max(0, y - t.y))
+      ctx.fillRect(t.x, y + h, imageWidth, Math.max(0, t.y + imageHeight - y - h))
+      ctx.fillRect(t.x, y, Math.max(0, x - t.x), h)
+      ctx.fillRect(x + w, y, Math.max(0, t.x + imageWidth - x - w), h)
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 1
+      ctx.strokeRect(x, y, w, h)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)'
+      ctx.beginPath()
+      for (const fraction of [1 / 3, 2 / 3]) {
+        ctx.moveTo(x + w * fraction, y); ctx.lineTo(x + w * fraction, y + h)
+        ctx.moveTo(x, y + h * fraction); ctx.lineTo(x + w, y + h * fraction)
+      }
+      ctx.stroke()
+      for (const handle of handles) {
+        const point = handlePoint(crop, handle)
+        const hx = t.x + point.x * t.scale
+        const hy = t.y + point.y * t.scale
+        ctx.fillStyle = '#fff'
+        ctx.strokeStyle = '#202124'
+        ctx.fillRect(hx - 4, hy - 4, 8, 8)
+        ctx.strokeRect(hx - 4, hy - 4, 8, 8)
+      }
+      ctx.restore()
+    }
   }, [transform])
 
   useEffect(() => {
@@ -169,6 +236,11 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
   }, [zoom, redraw, reportError])
 
   useEffect(() => {
+    if (doc.current?.source === image) return
+    revision.current++
+    cropSnapshot.current = null
+    cropRect.current = null
+    cropCallback.current(null)
     doc.current = null
     history.current.reset()
     active.current = null
@@ -187,7 +259,11 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       if (disposed) return
       try {
         if (!loaded.naturalWidth || !loaded.naturalHeight) throw new Error('The image has no dimensions.')
-        doc.current = { source: image, image: loaded, mask: layer(loaded.naturalWidth, loaded.naturalHeight), markup: layer(loaded.naturalWidth, loaded.naturalHeight) }
+        doc.current = { source: image, image: loaded, mask: layer(loaded.naturalWidth, loaded.naturalHeight), markup: layer(loaded.naturalWidth, loaded.naturalHeight), origin: { x: 0, y: 0 } }
+        if (toolRef.current === 'crop') {
+          cropRect.current = fitCrop(loaded.naturalWidth, loaded.naturalHeight, cropRatioRef.current)
+          cropCallback.current(cropRect.current)
+        }
         infoCallback.current?.({ width: loaded.naturalWidth, height: loaded.naturalHeight })
         redraw()
       } catch (cause) { doc.current = null; reportError(cause) }
@@ -197,7 +273,10 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     return () => { disposed = true; loaded.onload = null; loaded.onerror = null; URL.revokeObjectURL(url) }
   }, [image, redraw, reportError])
 
-  const replay = useCallback(() => {
+  const cropRatioRef = useRef(cropRatio)
+  cropRatioRef.current = cropRatio
+
+ const replay = useCallback(() => {
     const current = doc.current
     if (!current) return
     context(current.mask).clearRect(0, 0, current.mask.width, current.mask.height)
@@ -210,6 +289,25 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     }
     redraw()
   }, [redraw])
+
+  useEffect(() => {
+    revision.current++
+    const wasDrawing = !!active.current?.stroke
+    active.current = null
+    const current = doc.current
+    cropRect.current = tool === 'crop' && current
+      ? fitCrop(current.image.naturalWidth, current.image.naturalHeight, cropRatio)
+      : null
+    cropCallback.current(cropRect.current)
+    try { if (wasDrawing) replay(); else redraw() } catch (cause) { reportError(cause) }
+  }, [tool, cropRatio, redraw, replay, reportError])
+
+  const updateCrop = (rect: CropRect) => {
+    cropRect.current = rect
+    revision.current++
+    cropCallback.current(rect)
+    redraw()
+  }
 
   useImperativeHandle(ref, () => ({
     async exportLayers(provider: Provider) {
@@ -278,27 +376,118 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     hasEdits() { return history.current.hasEdits() || (!!active.current?.stroke && active.current.stroke.tool !== 'eraser') },
     undo() {
       try {
+        revision.current++
         const wasDrawing = !!active.current?.stroke
         active.current = null
-        if (!wasDrawing) history.current.undo()
+        const action = wasDrawing ? undefined : history.current.undo()
+        if (action?.tool === 'crop' && cropSnapshot.current) {
+          doc.current = cropSnapshot.current
+          cropSnapshot.current = null
+          const restored = doc.current
+          pan.current = { x: 0, y: 0 }
+          zoomRef.current = 1
+          onZoomChange(1)
+          infoCallback.current?.({ width: restored.image.naturalWidth, height: restored.image.naturalHeight })
+          if (toolRef.current === 'crop') {
+            cropRect.current = fitCrop(restored.image.naturalWidth, restored.image.naturalHeight, cropRatioRef.current)
+            cropCallback.current(cropRect.current)
+          }
+          onImageChange(restored.source, 'undo-crop')
+        }
         replay()
       } catch (cause) { reportError(cause) }
     },
     clear() {
       try {
+        revision.current++
         active.current = null
         history.current.clear()
         replay()
       } catch (cause) { reportError(cause) }
     },
     fit() { pan.current = { x: 0, y: 0 }; onZoomChange(1); redraw() },
-  }), [onZoomChange, redraw, replay, reportError])
+    async applyCrop() {
+      const current = doc.current
+      const selection = cropRect.current
+      if (!current || current.source !== imageProp.current || !selection || selection.width <= 0 || selection.height <= 0 || toolRef.current !== 'crop' || active.current) return false
+      const bounds = normalizeCrop(selection, current.image.naturalWidth, current.image.naturalHeight)
+      if (bounds.x === 0 && bounds.y === 0 && bounds.width === current.image.naturalWidth && bounds.height === current.image.naturalHeight) return true
+      const version = revision.current
+      const sourceProp = imageProp.current
+      try {
+        const source = layer(bounds.width, bounds.height)
+        const mask = layer(bounds.width, bounds.height)
+        const markup = layer(bounds.width, bounds.height)
+        const originalType = current.source.type.toLowerCase().split(';')[0]
+        if (originalType === 'image/gif') {
+          const firstFrame = await createImageBitmap(current.source)
+          try {
+            if (doc.current !== current || revision.current !== version || imageProp.current !== sourceProp) return false
+            context(source).drawImage(firstFrame, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
+          } finally { firstFrame.close() }
+        } else {
+          context(source).drawImage(current.image, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
+        }
+        for (const [target, input] of [[mask, current.mask], [markup, current.markup]] as const) {
+          context(target).drawImage(input, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
+        }
+        const type = ['image/png', 'image/jpeg', 'image/webp'].includes(originalType) ? originalType : 'image/png'
+        let blob: Blob
+        try { blob = await encode(source, type, type === 'image/jpeg' || type === 'image/webp' ? 0.95 : undefined) }
+        catch (cause) {
+          if (type === 'image/png') throw cause
+          blob = await encode(source)
+        }
+        if (current.source instanceof File) {
+          const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png'
+          const name = current.source.name.replace(/\.[^.]+$/, '') || 'image'
+          blob = new File([blob], `${name}.${extension}`, { type: blob.type })
+        }
+        const loaded = await loadImage(blob)
+        if (doc.current !== current || revision.current !== version || imageProp.current !== sourceProp) return false
+        const next: DocumentLayers = {
+          source: blob, image: loaded, mask, markup,
+          origin: { x: current.origin.x + bounds.x, y: current.origin.y + bounds.y },
+        }
+        const previousPan = pan.current
+        const previousZoom = zoomRef.current
+        const nextCrop = fitCrop(bounds.width, bounds.height, cropRatioRef.current)
+        doc.current = next
+        pan.current = { x: 0, y: 0 }
+        zoomRef.current = 1
+        cropRect.current = nextCrop
+        try { redraw() } catch (cause) {
+          doc.current = current
+          pan.current = previousPan
+          zoomRef.current = previousZoom
+          cropRect.current = selection
+          throw cause
+        }
+        cropSnapshot.current = current
+        history.current.crop()
+        revision.current++
+        if (!errorRef.current) setError(null)
+        onZoomChange(1)
+        cropCallback.current(nextCrop)
+        infoCallback.current?.({ width: bounds.width, height: bounds.height })
+        onImageChange(blob, 'crop')
+        return true
+      } catch (cause) {
+        if (doc.current === current && revision.current === version && imageProp.current === sourceProp) {
+          setError(cause instanceof Error ? cause.message : 'Could not crop the image.')
+        }
+        return false
+      }
+    },
+  }), [onImageChange, onZoomChange, redraw, replay, reportError])
 
   const cancelActive = () => {
     if (!active.current) return
     const wasDrawing = !!active.current.stroke
+    const priorCrop = active.current.crop?.rect
     active.current = null
     if (wasDrawing) replay()
+    if (priorCrop) updateCrop(priorCrop)
   }
 
   const pointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -320,12 +509,38 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
     try {
+      event.currentTarget.focus()
+      if (tool === 'zoom') {
+        const newZoom = Math.min(5, Math.max(0.1, zoomRef.current * (event.altKey ? 1 / 1.2 : 1.2)))
+        pan.current = zoomPanAt(pan.current, zoomRef.current, newZoom, { x, y }, { width: rect.width, height: rect.height })
+        zoomRef.current = newZoom
+        onZoomChange(newZoom)
+        redraw()
+        return
+      }
       event.currentTarget.setPointerCapture(event.pointerId)
       if (tool === 'hand') active.current = { id: event.pointerId, x, y }
-      else {
+      else if (tool === 'crop') {
+        const selection = cropRect.current
+        if (!selection) return
         const point = imagePoint(x, y, t)
+        const handle = handles.find(candidate => {
+          const p = handlePoint(selection, candidate)
+          return Math.hypot((p.x - point.x) * t.scale, (p.y - point.y) * t.scale) <= (event.pointerType === 'touch' ? 18 : 10)
+        })
+        const current = doc.current
+        const full = selection.x === 0 && selection.y === 0 &&
+          selection.width === current.image.naturalWidth && selection.height === current.image.naturalHeight
+        const inside = point.x >= selection.x && point.x <= selection.x + selection.width &&
+          point.y >= selection.y && point.y <= selection.y + selection.height
+        const kind = handle ?? (inside && !full ? 'move' : 'draw')
+        active.current = { id: event.pointerId, x, y, crop: { kind, start: point, rect: selection } }
+      } else {
+        const local = imagePoint(x, y, t)
+        const point = { x: local.x + doc.current.origin.x, y: local.y + doc.current.origin.y }
         const stroke: Stroke = { tool, width: Math.max(1, brushSize), points: [point] }
         active.current = { id: event.pointerId, ...point, stroke }
+        revision.current++
         drawSegment(doc.current, stroke, point, point)
         redraw()
       }
@@ -339,7 +554,19 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     const x = event.clientX - rect.left
     const y = event.clientY - rect.top
     try {
-      if (!stroke.stroke) {
+      if (stroke.crop) {
+        const t = transform()
+        const current = doc.current
+        if (!t || !t.scale || !current) return
+        const point = imagePoint(x, y, t)
+        const { kind, start, rect: initial } = stroke.crop
+        const width = current.image.naturalWidth
+        const height = current.image.naturalHeight
+        const selection = kind === 'draw' ? makeCrop(start, point, width, height, cropRatioRef.current)
+          : kind === 'move' ? moveCrop(initial, point.x - start.x, point.y - start.y, width, height)
+          : resizeCrop(initial, kind, point, width, height, cropRatioRef.current)
+        updateCrop(selection)
+      } else if (!stroke.stroke) {
         pan.current.x += x - stroke.x
         pan.current.y += y - stroke.y
         stroke.x = x; stroke.y = y
@@ -347,9 +574,10 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
       } else {
         const t = transform()
         if (!t || !t.scale) return
-        const point = imagePoint(x, y, t)
+        const local = imagePoint(x, y, t)
         const current = doc.current
         if (!current) return
+        const point = { x: local.x + current.origin.x, y: local.y + current.origin.y }
         drawSegment(current, stroke.stroke, { x: stroke.x, y: stroke.y }, point)
         stroke.stroke.points.push(point)
         stroke.x = point.x; stroke.y = point.y
@@ -362,7 +590,29 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); const file = Array.from(event.dataTransfer.files).find(item => item.type.startsWith('image/')); if (file) onDropImage?.(file) }}
     style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden', backgroundColor: '#202124' }}>
-    <canvas ref={canvas} aria-label="Image editing canvas" onPointerDown={pointerDown} onPointerMove={pointerMove}
+    <canvas ref={canvas} aria-label="Image editing canvas" tabIndex={0}
+      aria-description={tool === 'crop' ? 'Drag to select or move the crop. Use arrow keys to move, Shift and arrow keys to resize.' : undefined}
+      onKeyDown={event => {
+        if (tool !== 'crop' || !cropRect.current || !doc.current) return
+        const directions: Record<string, { x: number; y: number }> = {
+          ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+          ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+        }
+        const direction = directions[event.key]
+        if (!direction) return
+        event.preventDefault()
+        const current = doc.current
+        const selection = cropRect.current
+        const ratio = cropRatioRef.current
+        const dx = ratio === null ? direction.x : direction.x || direction.y * ratio
+        const dy = ratio === null ? direction.y : dx / ratio
+        try {
+          updateCrop(event.shiftKey
+            ? resizeCrop(selection, 'se', { x: selection.x + selection.width + dx, y: selection.y + selection.height + dy }, current.image.naturalWidth, current.image.naturalHeight, ratio)
+            : moveCrop(selection, direction.x, direction.y, current.image.naturalWidth, current.image.naturalHeight))
+        } catch (cause) { reportError(cause) }
+      }}
+      onPointerDown={pointerDown} onPointerMove={pointerMove}
       onPointerUp={event => {
         if (event.pointerType === 'touch') {
           touches.current.delete(event.pointerId)
@@ -391,7 +641,7 @@ const CanvasEditor = forwardRef<EditorHandle, EditorProps>(function CanvasEditor
           try { cancelActive() } catch (cause) { reportError(cause) }
         }
       }}
-      style={{ display: 'block', width: '100%', height: '100%', touchAction: 'none', cursor: tool === 'hand' ? 'grab' : 'crosshair' }} />
+      style={{ display: 'block', width: '100%', height: '100%', touchAction: 'none', cursor: tool === 'hand' ? 'grab' : tool === 'zoom' ? 'zoom-in' : 'crosshair' }} />
     {error && <div role="alert" style={{ position: 'absolute', top: 8, left: 8, background: '#531d1d', color: 'white', padding: 8 }}>{error}</div>}
   </div>
 })

@@ -11,7 +11,7 @@
 .header-button { min-height: 30px; white-space: nowrap; }
 .tool-divider { width: 24px; height: 1px; flex: 0 0 auto; margin: 4px 0; background: #555; }
 .canvas-stage { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.tool-options { display: flex; align-items: center; gap: 16px; min-width: 0; min-height: 44px; padding: 6px 14px; overflow: hidden; border-bottom: 1px solid #454545; background: #292929; color: #d8d8d8; font-size: 12px; }
+.tool-options { display: flex; flex: 0 0 auto; align-items: center; gap: 16px; min-width: 0; min-height: 44px; padding: 6px 14px; overflow: auto; border-bottom: 1px solid #454545; background: #292929; color: #d8d8d8; font-size: 12px; }
 .tool-options-name { flex: 0 0 auto; color: #f0f0f0; font-weight: 650; }
 .tool-options-hint { min-width: 0; overflow: hidden; color: #bcbcbc; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .brush-control { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding-left: 15px; border-left: 1px solid #555; color: #d5d5d5; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -21,6 +21,8 @@
 .document-tab svg { flex: 0 0 auto; color: #a4c9f6; }
 .document-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .document-meta { align-self: center; flex: 0 0 auto; color: #bcbcbc; font-size: 10px; font-variant-numeric: tabular-nums; }
+.crop-zoom-toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.crop-zoom-toolbar .studio-icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
 .canvas-viewport { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #303030; }
 .editor-frame { flex: 1; min-width: 0; min-height: 0; }
 .compare-view { position: absolute; z-index: 2; inset: 0; overflow: hidden; background: #202124; }
@@ -97,6 +99,10 @@
   .tool-options { flex-wrap: wrap; gap: 4px 12px; min-height: 48px; padding: 8px 12px; }
   .tool-options-hint { flex-basis: 100%; white-space: normal; }
   .brush-control { padding-left: 12px; }
+  .workspace-shell:has(.canvas-document-bar--cropping) .workspace-inspector { display: none; }
+  .canvas-document-bar--cropping { gap: 4px; padding-right: 8px; }
+  .canvas-document-bar--cropping .document-meta { display: none; }
+  .crop-zoom-toolbar .studio-icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .canvas-viewport { min-height: 0; overflow: auto; }
   .empty-state { min-height: 100%; padding: 16px 20px; }
   .floating-toolbar .studio-icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }

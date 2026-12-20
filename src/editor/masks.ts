@@ -8,19 +8,23 @@ export interface Stroke {
   points: { x: number; y: number }[]
 }
 
-type Action = Stroke | { tool: 'clear' }
+type Action = Stroke | { tool: 'clear' } | { tool: 'crop' }
 
 export class EditHistory {
   private entries: Action[] = []
 
   push(stroke: Stroke) { this.entries.push(stroke) }
   clear() { if (this.hasEdits()) this.entries.push({ tool: 'clear' }) }
-  undo() { this.entries.pop() }
+  crop() {
+    this.entries = this.entries.filter(entry => entry.tool !== 'crop')
+    this.entries.push({ tool: 'crop' })
+  }
+  undo() { return this.entries.pop() }
   reset() { this.entries = [] }
   visible(): Stroke[] {
     let start = this.entries.length
     while (start > 0 && this.entries[start - 1].tool !== 'clear') start--
-    return this.entries.slice(start) as Stroke[]
+    return this.entries.slice(start).filter((entry): entry is Stroke => entry.tool !== 'crop' && entry.tool !== 'clear')
   }
   hasEdits() { return this.visible().some(action => action.tool !== 'eraser') }
 }
