@@ -365,7 +365,6 @@ export default function App() {
         </nav>
         <div className="workspace-header-actions">
           {view === 'library' && busy && <span className="header-progress" role="status">Creating image…</span>}
-          <span className="header-local"><span /> {online ? 'LOCAL WORKSPACE' : 'OFFLINE'}</span>
           <button type="button" className="studio-button header-button" disabled={busy} onClick={newProject}><Plus size={15} /> New</button>
           <button type="button" className="studio-button header-button" onClick={() => setKeyDialog(true)}><KeyRound size={15} /> API keys</button>
           <button type="button" className="studio-button header-button" title="Export the current image without mask or markup" disabled={!image} onClick={() => image && downloadBlob(image, `image-studio.${imageExtensions[image.type] || 'png'}`)}><Download size={15} /> Export</button>
@@ -404,7 +403,7 @@ export default function App() {
         </div>}
         <HistoryPanel items={[...unsaved, ...history]} unsavedIds={new Set(unsaved.map(item => item.id))} selectedId={selectedId} disabled={busy} onSelect={selectHistory} onDelete={removeHistory} onClear={resetHistory} onExport={backupHistory} onImport={restoreHistory} />
       </>}
-      status={<><span className="status-dot" /> <span>{online ? 'Online' : 'Offline · local history available'}</span><span className="status-separator" /> <span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}<span className="status-spacer" /><span>LOCAL HISTORY · DIRECT API</span></>}
+      status={<>{!online && <><span>Offline</span><span className="status-separator" /></>}<span>{imageInfo ? `${imageInfo.width} × ${imageInfo.height} px` : 'No image selected'}</span>{image && <><span className="status-separator" /><span className="status-export">Export excludes mask &amp; markup</span></>}</>}
     />
     {keyDialog && <KeyDialog initialKeys={keys} onClose={() => setKeyDialog(false)} onSave={next => { writeKeys(next); setKeys(next); setError('') }} />}
     {needRefresh && <div className="update-banner" role="status"><span>A new version is ready.</span><button type="button" className="studio-button" onClick={() => {

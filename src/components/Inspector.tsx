@@ -38,7 +38,7 @@ export default function Inspector(props: InspectorProps) {
   return <form className="inspector-form" onSubmit={event => { event.preventDefault(); props.onSubmit() }}>
     <fieldset disabled={busy} className="inspector-fields">
       <section className="inspector-section inspector-header">
-        <div className="section-title-row"><h1 className="inspector-heading">AI workspace</h1><span className="local-badge"><span /> LOCAL FIRST</span></div>
+        <div className="section-title-row"><h1 className="inspector-heading">AI workspace</h1></div>
         <div className="segmented mode-segment" aria-label="Image mode">
           <button type="button" className={`studio-segment ${mode === 'generate' ? 'studio-segment--active' : ''}`} aria-pressed={mode === 'generate'} onClick={() => props.onMode('generate')}>Generate</button>
           <button type="button" className={`studio-segment ${mode === 'edit' ? 'studio-segment--active' : ''}`} aria-pressed={mode === 'edit'} onClick={() => props.onMode('edit')}>Edit image</button>
